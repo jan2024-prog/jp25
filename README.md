@@ -112,6 +112,8 @@ Pour le parcours, vous pouvez aussi **importer un fichier Word (.docx)**. Chaque
 
 **Photos des vœux** : les invités peuvent joindre une photo. Elle est rangée dans un bucket privé et s'affiche avec le vœu. La case « Valider les vœux » (Événement et direct) permet de les approuver avant publication.
 
+**Réactions et commentaires** : les visiteurs réagissent et commentent chaque vœu ; vous pouvez supprimer un commentaire dans l'onglet **Vœux**. Sur un projet déjà installé, exécutez une fois `supabase/mise-a-jour.sql`.
+
 4. **Vœux** : approuvez, masquez ou supprimez les messages.
 
 ### Le jour J

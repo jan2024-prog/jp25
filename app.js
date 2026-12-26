@@ -396,6 +396,120 @@ async function liensPhotosVoeux(voeux) {
   return Object.fromEntries(data.filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
 }
 
+/** « Combien de personnes ont écrit, et qui ? » */
+function afficherAuteurs(voeux) {
+  // Une même personne (même nom, sans tenir compte des majuscules) compte une fois.
+  const noms = [...new Map(voeux.map((v) => [v.nom.trim().toLocaleLowerCase('fr'), v.nom.trim()])).values()];
+  const zone = $('#voeux-auteurs');
+  zone.hidden = !noms.length;
+  if (!noms.length) return;
+  zone.replaceChildren(
+    el('p', { class: 'auteurs__total' },
+      noms.length === 1 ? '1 personne a envoyé ses vœux' : `${noms.length} personnes ont envoyé leurs vœux`),
+    el('ul', {}, ...noms.map((nom) => el('li', {}, nom))));
+}
+
+/* --- Réactions et commentaires ------------------------------------------- */
+const REACTIONS = { coeur: ['❤️', 'J’adore'], fete: ['🎉', 'Fête'], bravo: ['👏', 'Bravo'], merci: ['🙏', 'Merci'] };
+
+function lireLocal(cle) {
+  try { return localStorage.getItem(cle); } catch { return null; }
+}
+function ecrireLocal(cle, valeur) {
+  try { localStorage.setItem(cle, valeur); } catch { /* navigation privée */ }
+}
+
+/** Identifiant aléatoire de l'appareil (ne contient aucune information personnelle). */
+let visiteur = lireLocal('jp25-visiteur');
+if (!visiteur) {
+  visiteur = 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+  ecrireLocal('jp25-visiteur', visiteur);
+}
+const mesReactions = new Set((lireLocal('jp25-reactions') || '').split(',').filter(Boolean));
+
+/** Renvoie null si la base n'est pas encore à jour : les boutons sont alors masqués. */
+async function chargerEchanges(voeux) {
+  const ids = voeux.map((v) => v.id);
+  try {
+    const [reactions, commentaires] = await Promise.all([
+      requete(db.from('reactions').select('voeu_id, emoji').in('voeu_id', ids)),
+      requete(db.from('commentaires').select('*').in('voeu_id', ids).order('created_at'))
+    ]);
+    return { reactions, commentaires };
+  } catch (erreur) {
+    console.error(erreur);
+    return null;
+  }
+}
+
+function boutonReaction(voeu, code, total) {
+  const cle = `${voeu.id}:${code}`;
+  const [symbole, nom] = REACTIONS[code];
+  const compte = el('span', {}, total ? String(total) : '');
+  const b = el('button', { type: 'button', class: 'reaction', 'aria-label': nom,
+    'aria-pressed': String(mesReactions.has(cle)) }, `${symbole} `, compte);
+
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    try {
+      const ajoutee = await requete(db.rpc('reagir', { p_voeu: voeu.id, p_emoji: code, p_visiteur: visiteur }));
+      total = Math.max(0, total + (ajoutee ? 1 : -1));
+      compte.textContent = total ? String(total) : '';
+      if (ajoutee) mesReactions.add(cle); else mesReactions.delete(cle);
+      b.setAttribute('aria-pressed', String(ajoutee));
+      ecrireLocal('jp25-reactions', [...mesReactions].join(','));
+    } catch (erreur) {
+      console.error(erreur);
+    } finally {
+      b.disabled = false;
+    }
+  });
+  return b;
+}
+
+const ligneCommentaire = (c) => el('li', {}, el('strong', {}, c.nom), ` ${c.texte}`);
+
+function zoneEchanges(voeu, { reactions, commentaires }) {
+  const siens = commentaires.filter((c) => c.voeu_id === voeu.id);
+  let total = siens.length;
+  const titre = () => (total ? `Commentaires (${total})` : 'Commenter');
+  const resume = el('summary', {}, titre());
+  const liste = el('ul', {}, ...siens.map(ligneCommentaire));
+  const nom = el('input', { type: 'text', maxlength: 60, required: true, placeholder: 'Votre nom',
+    'aria-label': 'Votre nom', value: lireLocal('jp25-nom') });
+  const texte = el('input', { type: 'text', maxlength: 300, required: true,
+    placeholder: 'Votre commentaire', 'aria-label': 'Votre commentaire' });
+  const envoi = el('button', { type: 'submit', class: 'btn btn--plein btn--petit' }, 'Publier');
+  const statut = el('p', { class: 'statut', role: 'status' });
+  const form = el('form', {}, nom, texte, envoi, statut);
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const commentaire = { voeu_id: voeu.id, nom: nom.value.trim(), texte: texte.value.trim() };
+    if (!commentaire.nom || !commentaire.texte) return;
+    envoi.disabled = true;
+    afficherStatut(statut, '');
+    try {
+      await requete(db.from('commentaires').insert(commentaire));
+      liste.append(ligneCommentaire(commentaire));
+      total += 1;
+      resume.textContent = titre();
+      texte.value = '';
+      ecrireLocal('jp25-nom', commentaire.nom);
+    } catch (erreur) {
+      console.error(erreur);
+      afficherStatut(statut, 'Le commentaire n’est pas parti. Réessayez.', true);
+    } finally {
+      envoi.disabled = false;
+    }
+  });
+
+  return el('div', { class: 'echanges' },
+    el('div', { class: 'reactions' }, ...Object.keys(REACTIONS).map((code) =>
+      boutonReaction(voeu, code, reactions.filter((r) => r.voeu_id === voeu.id && r.emoji === code).length))),
+    el('details', { class: 'commentaires' }, resume, liste, form));
+}
+
 async function chargerVoeux() {
   const zone = $('#liste-voeux');
   try {
@@ -405,9 +519,12 @@ async function chargerVoeux() {
       .order('created_at', { ascending: false })
       .limit(200));
 
+    afficherAuteurs(voeux);
+
     if (!voeux.length) return afficherEtat(zone, 'Aucun vœu publié pour l’instant. Écrivez le premier !');
 
     const photos = await liensPhotosVoeux(voeux);
+    const echanges = await chargerEchanges(voeux);
     zone.replaceChildren(...voeux.map((v) => reveler(el('blockquote', { class: 'carte voeu' },
       photos[v.photo_chemin]
         ? el('img', { class: 'voeu__photo', src: photos[v.photo_chemin], alt: `Photo de ${v.nom}`, loading: 'lazy' })
@@ -417,7 +534,8 @@ async function chargerVoeux() {
         el('strong', {}, v.nom),
         v.relation ? `, ${v.relation}` : '',
         el('br'),
-        el('time', { datetime: v.created_at }, formatDateCourte.format(new Date(v.created_at))))
+        el('time', { datetime: v.created_at }, formatDateCourte.format(new Date(v.created_at)))),
+      echanges ? zoneEchanges(v, echanges) : null
     ))));
   } catch (erreur) {
     console.error(erreur);
@@ -995,6 +1113,7 @@ async function listerVoeuxAdmin() {
 
     const attente = voeux.filter((v) => !v.approuve).length;
     const photos = await liensPhotosVoeux(voeux);
+    const commentaires = (await chargerEchanges(voeux))?.commentaires || [];
     zone.replaceChildren(
       el('p', {}, `${voeux.length} vœu(x) reçu(s), dont ${attente} non publié(s).`),
       // Les messages en attente sont affichés en premier.
@@ -1003,6 +1122,12 @@ async function listerVoeuxAdmin() {
         photos[v.photo_chemin] ? el('img', { src: photos[v.photo_chemin], alt: `Photo envoyée par ${v.nom}` }) : null,
         el('p', {}, v.message),
         el('small', {}, formatDateCourte.format(new Date(v.created_at))),
+        ...commentaires.filter((c) => c.voeu_id === v.id).map((c) => el('div', { class: 'commentaire-admin' },
+          el('p', {}, `${c.nom} : ${c.texte}`),
+          bouton('Supprimer ce commentaire', () => action(async () => {
+            await ecrire(db.from('commentaires').delete().eq('id', c.id).select());
+            await listerVoeuxAdmin();
+          }, 'Commentaire supprimé.'), 'btn--danger'))),
         el('div', { class: 'actions' },
           bouton(v.approuve ? 'Masquer' : 'Approuver', () => action(async () => {
             await ecrire(db.from('voeux').update({ approuve: !v.approuve }).eq('id', v.id).select());

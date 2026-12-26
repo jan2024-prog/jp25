@@ -220,6 +220,21 @@ textarea { resize: vertical; }
 .visionneuse::backdrop { background: rgba(5, 12, 22, .92); }
 .visionneuse img { max-width: 94vw; max-height: 82vh; margin: 0 auto 12px; border-radius: var(--rayon); }
 
+/* Participants, réactions et commentaires */
+.auteurs { margin-bottom: 24px; }
+.auteurs__total { font: 800 1.35rem var(--titre); color: var(--nuit); margin-bottom: 10px; }
+.auteurs ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; max-height: 140px; overflow-y: auto; }
+.auteurs li { padding: 4px 14px; border-radius: 999px; background: var(--blanc); border: 1px solid var(--bord); font-size: .95rem; overflow-wrap: anywhere; }
+.echanges { margin-top: 14px; border-top: 1px solid var(--bord); padding-top: 12px; }
+.reactions { display: flex; flex-wrap: wrap; gap: 8px; }
+.reaction { min-width: 52px; min-height: 40px; padding: 4px 12px; border: 2px solid var(--bord); border-radius: 999px; background: var(--fond); font: 700 1rem var(--corps); color: var(--texte); cursor: pointer; }
+.reaction[aria-pressed="true"] { border-color: var(--accent); background: #e6eefb; }
+.commentaires summary { cursor: pointer; padding: 10px 0; font-weight: 700; color: var(--lien); }
+.commentaires ul { margin: 0 0 10px; padding: 0; list-style: none; }
+.commentaires li { padding: 8px 12px; margin-bottom: 6px; border-radius: var(--rayon); background: var(--teinte); overflow-wrap: anywhere; }
+.commentaires form { display: grid; gap: 8px; }
+.commentaire-admin { padding: 8px 12px; border-radius: var(--rayon); background: var(--teinte); display: grid; gap: 8px; justify-items: start; }
+
 /* 9. Direct ---------------------------------------------------------------- */
 .direct__entete { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
 .badge { display: inline-flex; align-items: center; gap: 8px; padding: 6px 16px; border-radius: 999px; font-weight: 700; }
