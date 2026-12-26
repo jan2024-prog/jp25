@@ -82,6 +82,7 @@ a { color: var(--lien); }
 .hero h1 { max-width: 12em; font-size: clamp(2.3rem, 9vw, 4.4rem); font-weight: 800; letter-spacing: -.02em; }
 .hero__sous-titre { max-width: 28em; font-size: 1.15rem; font-weight: 700; color: var(--or); }
 .hero__annee { display: inline-block; max-width: 100%; padding: 8px 16px; border: 1px solid var(--or); border-radius: var(--rayon); background: rgba(201, 164, 92, .16); font-weight: 700; }
+.anniversaire { max-width: 520px; margin: 14px 0 0; padding: 16px 18px; border-radius: var(--rayon); background: var(--or); color: var(--nuit); font: 800 1.35rem/1.3 var(--titre); }
 .pied__annee { font: 800 1.35rem var(--titre); color: var(--or); }
 .hero__accroche { max-width: 34em; color: #e3e9f2; }
 .hero__chiffre { position: absolute; right: 16px; top: -10px; font: 800 clamp(6rem, 28vw, 17rem)/1 var(--titre); color: transparent; -webkit-text-stroke: 2px var(--or); opacity: .55; pointer-events: none; user-select: none; }

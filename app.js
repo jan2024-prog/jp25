@@ -185,7 +185,14 @@ let dateCible = new Date(CONFIG.DATE_REPLI);
 function majDecompte() {
   const restant = dateCible.getTime() - Date.now();
   const termine = !(restant > 0);
-  $('#decompte-titre').textContent = termine ? 'C’est le moment de fêter !' : 'La fête commence dans';
+
+  // Le 1er janvier 2027, toute la journée (heure du visiteur).
+  const maintenant = new Date();
+  const jourJ = maintenant.getFullYear() === 2027 && maintenant.getMonth() === 0 && maintenant.getDate() === 1;
+  $('#message-anniversaire').hidden = !jourJ;
+
+  $('#decompte-titre').hidden = termine && jourJ; // le message suffit
+  $('#decompte-titre').textContent = termine ? 'Merci d’avoir fêté avec moi !' : 'La fête commence dans';
   $('#decompte-cases').hidden = termine;
   if (termine) return;
 
