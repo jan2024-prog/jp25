@@ -110,7 +110,7 @@ Pour le parcours, vous pouvez aussi **importer un fichier Word (.docx)**. Chaque
 3. **Parcours** et **Programme** : ajoutez les étapes et les activités, ordonnez-les avec Monter et Descendre.
 **Ambitions** : ajoutez-les dans l'onglet du même nom. **Arrière-plan** : envoyez une photo avec le rôle **Arrière-plan de l'accueil**.
 
-**Photos des vœux** : les invités peuvent joindre une photo. Elle est rangée dans un bucket privé et n'est visible qu'après votre approbation.
+**Photos des vœux** : les invités peuvent joindre une photo. Elle est rangée dans un bucket privé et s'affiche avec le vœu. La case « Valider les vœux » (Événement et direct) permet de les approuver avant publication.
 
 4. **Vœux** : approuvez, masquez ou supprimez les messages.
 

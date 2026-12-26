@@ -224,9 +224,12 @@ function majDecompte() {
    Les filtres « publie = true » sont répétés ici : un admin connecté voit
    aussi les brouillons à travers l'API, mais pas sur le site public.
    ------------------------------------------------------------------------- */
+let validationVoeux = false; // réglage « Valider les vœux » de l'admin
+
 async function chargerConfig() {
   const config = await requete(db.from('config_event').select('*').eq('id', 1).maybeSingle());
   if (!config) return;
+  validationVoeux = config.moderation_active;
 
   const date = config.date_evenement ? new Date(config.date_evenement) : null;
   dateCible = date || new Date(CONFIG.DATE_REPLI);
@@ -482,7 +485,9 @@ function initFormulaireVoeu() {
       form.reset();
       choisirPhoto(null);
       $('#voeu-compteur').textContent = '0 / 600';
-      afficherStatut(statut, 'Merci, votre vœu est envoyé ! S’il n’apparaît pas encore, il attend ma validation.');
+      afficherStatut(statut, validationVoeux
+        ? 'Merci, votre vœu est envoyé ! Il sera visible après ma validation.'
+        : 'Merci, votre vœu est publié !');
       chargerVoeux();
     } catch (erreur) {
       console.error(erreur);

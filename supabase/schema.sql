@@ -283,8 +283,7 @@ create policy "ambitions gestion admin" on public.ambitions
 
 -- ----------------------------------------------------------------------------
 -- 9. PHOTO JOINTE À UN VŒU
---    Bucket PRIVÉ : une photo n'est visible du public qu'après approbation
---    du vœu. Un vœu avec photo attend toujours votre validation.
+--    Bucket PRIVÉ : une photo n'est visible que si son vœu est publié.
 -- ----------------------------------------------------------------------------
 alter table public.voeux add column if not exists photo_chemin text;
 alter table public.voeux drop constraint if exists voeux_photo_format;
@@ -310,7 +309,7 @@ begin
 
   new.id         := gen_random_uuid();
   new.created_at := now();
-  new.approuve   := new.photo_chemin is null and not coalesce(
+  new.approuve   := not coalesce(
     (select moderation_active from public.config_event where id = 1), true);
   return new;
 end;
@@ -321,8 +320,8 @@ create policy "voeux envoi public" on public.voeux
   for insert to anon, authenticated
   with check (
     public.is_admin()
-    or approuve = (photo_chemin is null and not coalesce(
-      (select c.moderation_active from public.config_event c where c.id = 1), true))
+    or approuve = not coalesce(
+      (select c.moderation_active from public.config_event c where c.id = 1), true)
   );
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

@@ -109,6 +109,16 @@ a { color: var(--lien); }
 .photos-accueil figcaption { margin-top: 6px; font-size: .9rem; color: #d5deea; overflow-wrap: anywhere; }
 @media (min-width: 640px) { .photos-accueil figure { flex-basis: 260px; } }
 
+@media (max-width: 879px) {
+  .hero { display: block; min-height: 0; padding: 0 0 36px; }
+  .hero__fond { bottom: auto; height: min(100vw, 62svh); }
+  .hero__fond img { object-position: center top; }
+  .hero::after { bottom: auto; height: min(100vw, 62svh); background: linear-gradient(to bottom, rgba(8, 20, 36, .15) 45%, var(--nuit) 100%); }
+  .hero__contenu { padding-top: calc(min(100vw, 62svh) - 40px); }
+  /* La photo de fond vous montre déjà : on retire le médaillon et le « 25 » */
+  .hero .portrait, .hero__chiffre { display: none; }
+}
+
 /* Confettis : un seul moment d'animation, à l'ouverture de la page */
 .confettis { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .confettis i { position: absolute; top: -16px; width: 8px; height: 14px; border-radius: 2px; animation: chute 3s ease-in forwards; }
