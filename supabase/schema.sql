@@ -1,0 +1,265 @@
+-- ============================================================================
+--  JP25 — Schéma Supabase (tables, index, sécurité RLS, bucket Storage)
+--  À exécuter dans : Supabase > SQL Editor > New query > Run
+--  Le script est « rejouable » : on peut le relancer sans perdre les données.
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 1. ADMINISTRATEURS
+--    Pourquoi une table dédiée ? Le rôle « authenticated » de Supabase désigne
+--    TOUT utilisateur connecté, y compris quelqu'un qui créerait un compte avec
+--    votre clé publique. On réserve donc l'écriture aux seuls comptes listés ici.
+-- ----------------------------------------------------------------------------
+create table if not exists public.admins (
+  user_id    uuid primary key references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+-- Fonction utilisée par les politiques : « l'utilisateur courant est-il admin ? »
+-- security definer = elle lit la table admins même si l'appelant n'y a pas accès.
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.admins a where a.user_id = auth.uid());
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 2. TABLES DE CONTENU
+-- ----------------------------------------------------------------------------
+
+-- Configuration de l'événement : une seule ligne (id = 1).
+create table if not exists public.config_event (
+  id                smallint primary key default 1 check (id = 1),
+  date_evenement    timestamptz,
+  lieu              text,
+  dress_code        text,
+  lien_maps         text check (lien_maps is null or lien_maps ~* '^https://'),
+  statut_direct     text not null default 'OFFLINE'
+                    check (statut_direct in ('OFFLINE', 'LIVE', 'REPLAY')),
+  url_direct        text check (url_direct is null or url_direct ~* '^https://'),
+  message_attente   text default 'Le direct n''a pas encore commencé. Revenez le jour J !',
+  moderation_active boolean not null default true,
+  updated_at        timestamptz not null default now()
+);
+
+insert into public.config_event (id) values (1) on conflict (id) do nothing;
+
+create table if not exists public.programme (
+  id          uuid primary key default gen_random_uuid(),
+  heure       time not null,
+  titre       text not null check (char_length(titre) between 1 and 120),
+  description text check (char_length(description) <= 1000),
+  ordre       integer not null default 0,
+  publie      boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.parcours (
+  id         uuid primary key default gen_random_uuid(),
+  periode    text not null check (char_length(periode) between 1 and 60),
+  titre      text not null check (char_length(titre) between 1 and 120),
+  recit      text check (char_length(recit) <= 3000),
+  type_etape text not null default 'Parcours personnel' check (char_length(type_etape) <= 60),
+  ordre      integer not null default 0,
+  publie     boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.photos (
+  id         uuid primary key default gen_random_uuid(),
+  chemin     text not null unique,           -- chemin du fichier dans le bucket « medias »
+  role       text not null default 'galerie' check (role in ('avatar', 'galerie', 'accueil', 'amis')),
+  legende    text check (char_length(legende) <= 200),
+  publie     boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.voeux (
+  id         uuid primary key default gen_random_uuid(),
+  nom        text not null check (char_length(btrim(nom)) between 1 and 60),
+  relation   text check (char_length(relation) <= 60),
+  message    text not null check (char_length(btrim(message)) between 2 and 600),
+  approuve   boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+-- Met à jour la liste des rôles si la table existait déjà.
+alter table public.photos drop constraint if exists photos_role_check;
+alter table public.photos add constraint photos_role_check
+  check (role in ('avatar', 'galerie', 'accueil', 'amis'));
+
+-- Textes personnalisables du site.
+alter table public.config_event add column if not exists texte_accueil text;
+alter table public.config_event add column if not exists texte_amis text;
+
+-- ----------------------------------------------------------------------------
+-- 3. INDEX (accélèrent les tris et filtres utilisés par le site)
+-- ----------------------------------------------------------------------------
+create index if not exists idx_voeux_approuves  on public.voeux (created_at desc) where approuve;
+create index if not exists idx_voeux_date       on public.voeux (created_at desc);
+create index if not exists idx_programme_ordre  on public.programme (ordre, heure);
+create index if not exists idx_parcours_ordre   on public.parcours (ordre);
+create index if not exists idx_photos_role_date on public.photos (role, created_at desc);
+
+-- ----------------------------------------------------------------------------
+-- 4. PROTECTION DU LIVRE D'OR
+--    Pour un visiteur, c'est la base (et non le navigateur) qui décide de
+--    « approuve » et « created_at » : impossible de tricher avec la console.
+-- ----------------------------------------------------------------------------
+create or replace function public.preparer_voeu()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if public.is_admin() then
+    return new;
+  end if;
+
+  -- Limite anti-spam globale : 20 messages par minute au maximum.
+  if (select count(*) from public.voeux
+      where created_at > now() - interval '1 minute') >= 20 then
+    raise exception 'Trop de messages en même temps. Réessayez dans une minute.';
+  end if;
+
+  new.id         := gen_random_uuid();
+  new.created_at := now();
+  new.approuve   := not coalesce(
+    (select moderation_active from public.config_event where id = 1), true);
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_preparer_voeu on public.voeux;
+create trigger trg_preparer_voeu
+  before insert on public.voeux
+  for each row execute function public.preparer_voeu();
+
+-- ----------------------------------------------------------------------------
+-- 5. PRIVILÈGES DE L'API
+--    Les GRANT autorisent l'accès à la table ; les politiques RLS (section 6)
+--    filtrent ensuite les lignes. Il faut les deux.
+-- ----------------------------------------------------------------------------
+grant usage on schema public to anon, authenticated;
+
+revoke all on public.admins, public.config_event, public.programme,
+              public.parcours, public.photos, public.voeux
+  from anon, authenticated;
+
+grant select on public.config_event, public.programme, public.parcours,
+                public.photos, public.voeux to anon, authenticated;
+grant insert on public.voeux to anon, authenticated;
+grant insert, update, delete on public.config_event, public.programme,
+                                public.parcours, public.photos to authenticated;
+grant update, delete on public.voeux to authenticated;
+grant execute on function public.is_admin() to anon, authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 6. ROW LEVEL SECURITY
+-- ----------------------------------------------------------------------------
+alter table public.admins       enable row level security;  -- aucune politique = inaccessible via l'API
+alter table public.config_event enable row level security;
+alter table public.programme    enable row level security;
+alter table public.parcours     enable row level security;
+alter table public.photos       enable row level security;
+alter table public.voeux        enable row level security;
+
+-- Configuration : lecture publique, écriture admin.
+drop policy if exists "config lecture publique" on public.config_event;
+create policy "config lecture publique" on public.config_event
+  for select to anon, authenticated using (true);
+
+drop policy if exists "config gestion admin" on public.config_event;
+create policy "config gestion admin" on public.config_event
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- Programme
+drop policy if exists "programme lecture publique" on public.programme;
+create policy "programme lecture publique" on public.programme
+  for select to anon, authenticated using (publie);
+
+drop policy if exists "programme gestion admin" on public.programme;
+create policy "programme gestion admin" on public.programme
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- Parcours
+drop policy if exists "parcours lecture publique" on public.parcours;
+create policy "parcours lecture publique" on public.parcours
+  for select to anon, authenticated using (publie);
+
+drop policy if exists "parcours gestion admin" on public.parcours;
+create policy "parcours gestion admin" on public.parcours
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- Photos
+drop policy if exists "photos lecture publique" on public.photos;
+create policy "photos lecture publique" on public.photos
+  for select to anon, authenticated using (publie);
+
+drop policy if exists "photos gestion admin" on public.photos;
+create policy "photos gestion admin" on public.photos
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- Vœux : le public lit les messages approuvés et peut en envoyer un.
+drop policy if exists "voeux lecture approuves" on public.voeux;
+create policy "voeux lecture approuves" on public.voeux
+  for select to anon, authenticated using (approuve);
+
+drop policy if exists "voeux envoi public" on public.voeux;
+create policy "voeux envoi public" on public.voeux
+  for insert to anon, authenticated
+  with check (
+    public.is_admin()
+    -- Sans modération : publication directe. Avec modération : en attente.
+    or approuve = not coalesce(
+      (select c.moderation_active from public.config_event c where c.id = 1), true)
+  );
+
+drop policy if exists "voeux gestion admin" on public.voeux;
+create policy "voeux gestion admin" on public.voeux
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- ----------------------------------------------------------------------------
+-- 7. STORAGE : bucket public « medias »
+--    « Public » = les images sont lisibles par leur URL. L'envoi, la
+--    modification et la suppression restent réservés à l'administrateur.
+-- ----------------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('medias', 'medias', true, 5242880,
+        array['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+on conflict (id) do update
+  set public             = excluded.public,
+      file_size_limit    = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "medias lecture admin" on storage.objects;
+create policy "medias lecture admin" on storage.objects
+  for select to authenticated using (bucket_id = 'medias' and public.is_admin());
+
+drop policy if exists "medias envoi admin" on storage.objects;
+create policy "medias envoi admin" on storage.objects
+  for insert to authenticated with check (bucket_id = 'medias' and public.is_admin());
+
+drop policy if exists "medias modification admin" on storage.objects;
+create policy "medias modification admin" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'medias' and public.is_admin())
+  with check (bucket_id = 'medias' and public.is_admin());
+
+drop policy if exists "medias suppression admin" on storage.objects;
+create policy "medias suppression admin" on storage.objects
+  for delete to authenticated using (bucket_id = 'medias' and public.is_admin());
+
+-- ----------------------------------------------------------------------------
+-- 8. DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
+--    1) Créez votre compte dans Authentication > Users > Add user.
+--    2) Remplacez l'e-mail ci-dessous, retirez les « -- » et exécutez.
+-- ----------------------------------------------------------------------------
+-- insert into public.admins (user_id)
+-- select id from auth.users where email = 'votre-email@exemple.com'
+-- on conflict (user_id) do nothing;

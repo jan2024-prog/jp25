@@ -1,0 +1,1062 @@
+/* ==========================================================================
+   JP25 — Logique du site (JavaScript « Vanilla », sans framework)
+   Sommaire : 1. Configuration  2. Outils  3. Navigation  4. Compte à rebours
+   5. Chargement public  6. Vœux  7. Direct  8. Administration  9. Démarrage
+
+   Règle de sécurité : on n'utilise JAMAIS innerHTML. Tout texte venant de la
+   base passe par textContent, il ne peut donc pas être exécuté (anti-XSS).
+   ========================================================================== */
+'use strict';
+
+/* ---------------------------------------------------------------------------
+   1. CONFIGURATION — à modifier par vous
+   La clé « anon » (ou « publishable ») est faite pour être publique : ce sont
+   les règles RLS qui protègent les données.
+   Ne mettez JAMAIS ici la clé « service_role » (ou « secret »).
+   ------------------------------------------------------------------------- */
+const CONFIG = {
+  SUPABASE_URL: 'https://zvlxwfrppyowdupdyrag.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_01M4vxPsVt-lZmZ8quaELQ_do8ZXlwz',
+  BUCKET: 'medias',
+  // Date de repli, utilisée tant qu'aucune date n'est enregistrée dans l'admin.
+  // Anniversaire : 1er janvier 2027 à minuit (format AAAA-MM-JJTHH:MM:SS+01:00).
+  DATE_REPLI: '2027-01-01T00:00:00+01:00',
+  // Fréquence d'actualisation du statut du direct (en millisecondes).
+  ACTUALISATION_MS: 45000,
+  // Photos livrées avec le site (dossier « images »). Pour chaque rôle, elles
+  // sont remplacées dès que vous ajoutez une photo de ce rôle dans l'admin.
+  PHOTOS_LOCALES: {
+    avatar: ['images/avatar.jpg'],
+    accueil: [1, 2, 3, 4].map((n) => `images/accueil-${n}.jpg`),
+    amis: [1, 2, 3, 4, 5].map((n) => `images/amis-${n}.jpg`),
+    galerie: [1, 2].map((n) => `images/galerie-${n}.jpg`)
+  }
+};
+
+const estConfigure = !CONFIG.SUPABASE_URL.includes('VOTRE-PROJET')
+  && !CONFIG.SUPABASE_ANON_KEY.startsWith('VOTRE_');
+
+// « db » est notre client Supabase (null tant que les clés manquent).
+const db = estConfigure && window.supabase
+  ? window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY)
+  : null;
+
+/* ---------------------------------------------------------------------------
+   2. OUTILS
+   ------------------------------------------------------------------------- */
+const $ = (selecteur, racine = document) => racine.querySelector(selecteur);
+const $$ = (selecteur, racine = document) => Array.from(racine.querySelectorAll(selecteur));
+
+/** Crée un élément HTML. Les textes sont toujours insérés sans interprétation. */
+function el(balise, attributs = {}, ...enfants) {
+  const noeud = document.createElement(balise);
+  for (const [cle, valeur] of Object.entries(attributs)) {
+    if (valeur === null || valeur === undefined || valeur === false) continue;
+    if (cle.startsWith('on')) noeud.addEventListener(cle.slice(2), valeur);
+    else if (cle === 'class') noeud.className = valeur;
+    else noeud.setAttribute(cle, valeur === true ? '' : valeur);
+  }
+  // append() transforme les chaînes en nœuds texte : aucun HTML n'est exécuté.
+  noeud.append(...enfants.filter((e) => e !== null && e !== undefined && e !== false));
+  return noeud;
+}
+
+/** Affiche un état (chargement, vide ou erreur) dans une zone. */
+function afficherEtat(zone, message, type = 'vide') {
+  zone.replaceChildren(el('p', { class: `etat etat--${type}` }, message));
+}
+
+function afficherStatut(zone, message, erreur = false) {
+  zone.textContent = message;
+  zone.classList.toggle('est-erreur', erreur);
+}
+
+/** N'accepte que les adresses https (bloque « javascript: » et consorts). */
+function urlSure(texte) {
+  try {
+    const url = new URL(texte);
+    return url.protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+const formatDateLongue = new Intl.DateTimeFormat('fr-FR', {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', timeZoneName: 'short'
+});
+const formatDateCourte = new Intl.DateTimeFormat('fr-FR', {
+  day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'
+});
+
+const urlPublique = (chemin) =>
+  db.storage.from(CONFIG.BUCKET).getPublicUrl(chemin).data.publicUrl;
+
+/** Exécute une requête Supabase et transforme l'erreur en exception. */
+async function requete(promesse) {
+  const { data, error } = await promesse;
+  if (error) throw error;
+  return data;
+}
+
+/** Effet d'apparition au défilement. */
+const observateur = 'IntersectionObserver' in window
+  ? new IntersectionObserver((entrees) => {
+      entrees.filter((e) => e.isIntersecting).forEach((e) => {
+        e.target.classList.add('est-visible');
+        observateur.unobserve(e.target);
+      });
+    }, { threshold: 0.05 })
+  : null;
+
+function reveler(noeud) {
+  if (observateur) {
+    noeud.classList.add('reveler');
+    observateur.observe(noeud);
+  }
+  return noeud;
+}
+
+/* ---------------------------------------------------------------------------
+   3. NAVIGATION (menu mobile, rubrique active, vue #admin)
+   ------------------------------------------------------------------------- */
+function initNavigation() {
+  const burger = $('.burger');
+  const menu = $('#menu');
+
+  const basculer = (ouvert) => {
+    menu.classList.toggle('est-ouvert', ouvert);
+    burger.setAttribute('aria-expanded', String(ouvert));
+    $('.sr-only', burger).textContent = ouvert ? 'Fermer le menu' : 'Ouvrir le menu';
+  };
+
+  burger.addEventListener('click', () => basculer(!menu.classList.contains('est-ouvert')));
+  menu.addEventListener('click', (e) => { if (e.target.closest('a')) basculer(false); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menu.classList.contains('est-ouvert')) {
+      basculer(false);
+      burger.focus();
+    }
+  });
+
+  // Met en évidence la rubrique visible à l'écran.
+  if ('IntersectionObserver' in window) {
+    const espion = new IntersectionObserver((entrees) => {
+      entrees.filter((e) => e.isIntersecting).forEach((e) => {
+        $$('#menu li a').forEach((lien) => {
+          lien.toggleAttribute('aria-current', false);
+          if (lien.hash === `#${e.target.id}`) lien.setAttribute('aria-current', 'true');
+        });
+      });
+    }, { rootMargin: '-40% 0px -55% 0px' });
+    $$('main > section').forEach((s) => espion.observe(s));
+  }
+
+  // L'espace admin s'affiche quand l'adresse se termine par #admin.
+  const appliquerRoute = () => {
+    const admin = location.hash === '#admin';
+    const etaitAdmin = document.body.classList.contains('mode-admin');
+    document.body.classList.toggle('mode-admin', admin);
+    $('#admin').hidden = !admin;
+    if (admin) {
+      window.scrollTo(0, 0);
+    } else if (etaitAdmin) {
+      // Retour au site : on recharge les contenus qui viennent d'être modifiés.
+      chargerContenuPublic();
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    }
+  };
+  window.addEventListener('hashchange', appliquerRoute);
+  appliquerRoute();
+}
+
+/** Lien de partage WhatsApp avec l'adresse actuelle du site. */
+function initPartage() {
+  const adresse = location.origin + location.pathname;
+  const message = `Janvier Mutenyo fête ses 25 ans et lance officiellement sa carrière `
+    + `dans le développement Web et Mobile. Découvrez l'invitation JP25 et laissez un message : ${adresse}`;
+  $('#btn-whatsapp').href = `https://wa.me/?text=${encodeURIComponent(message)}`;
+}
+
+/** Quelques confettis à l'ouverture, puis on les retire. */
+function lancerConfettis() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const zone = $('#confettis');
+  const couleurs = ['#c9a45c', '#4d8ae0', '#ffffff'];
+  for (let i = 0; i < 40; i++) {
+    const confetti = el('i');
+    confetti.style.left = `${Math.random() * 100}%`;
+    confetti.style.background = couleurs[i % couleurs.length];
+    confetti.style.animationDelay = `${Math.random() * 1.2}s`;
+    zone.append(confetti);
+  }
+  setTimeout(() => zone.replaceChildren(), 4500);
+}
+
+/* ---------------------------------------------------------------------------
+   4. COMPTE À REBOURS
+   ------------------------------------------------------------------------- */
+let dateCible = new Date(CONFIG.DATE_REPLI);
+
+function majDecompte() {
+  const restant = dateCible.getTime() - Date.now();
+  const termine = !(restant > 0);
+  $('#decompte-titre').textContent = termine ? 'C’est le moment de fêter !' : 'La fête commence dans';
+  $('#decompte-cases').hidden = termine;
+  if (termine) return;
+
+  const total = Math.floor(restant / 1000);
+  const valeurs = {
+    jours: Math.floor(total / 86400),
+    heures: Math.floor((total % 86400) / 3600),
+    minutes: Math.floor((total % 3600) / 60),
+    secondes: total % 60
+  };
+  for (const [unite, valeur] of Object.entries(valeurs)) {
+    $(`[data-unite="${unite}"]`).textContent = String(valeur).padStart(2, '0');
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   5. CHARGEMENT DES CONTENUS PUBLICS
+   Les filtres « publie = true » sont répétés ici : un admin connecté voit
+   aussi les brouillons à travers l'API, mais pas sur le site public.
+   ------------------------------------------------------------------------- */
+async function chargerConfig() {
+  const config = await requete(db.from('config_event').select('*').eq('id', 1).maybeSingle());
+  if (!config) return;
+
+  const date = config.date_evenement ? new Date(config.date_evenement) : null;
+  dateCible = date || new Date(CONFIG.DATE_REPLI);
+  majDecompte();
+
+  $('#info-date').textContent = date ? formatDateLongue.format(date) : 'À confirmer';
+  $('#info-lieu').textContent = config.lieu || 'À confirmer';
+  $('#info-dress').textContent = config.dress_code || 'À confirmer';
+  // Textes personnalisables depuis l'admin (sinon ceux de index.html restent).
+  if (config.texte_accueil) $('#texte-accueil').textContent = config.texte_accueil;
+  if (config.texte_amis) $('#texte-amis').textContent = config.texte_amis;
+
+  const maps = urlSure(config.lien_maps);
+  $('#info-maps').hidden = !maps;
+  if (maps) $('#info-maps').href = maps.href;
+
+  afficherDirect(config);
+}
+
+/** Affiche les photos de Supabase, complétées par celles du dossier « images ». */
+function afficherPhotos(photos) {
+  const parRole = (role) => {
+    const enLigne = photos.filter((p) => p.role === role)
+      .map((p) => ({ src: urlPublique(p.chemin), legende: p.legende }));
+    return enLigne.length ? enLigne : CONFIG.PHOTOS_LOCALES[role].map((src) => ({ src }));
+  };
+  const figure = (photo, texte) => el('figure', {},
+    el('img', { src: photo.src, alt: photo.legende || texte, loading: 'lazy' }),
+    photo.legende ? el('figcaption', {}, photo.legende) : null);
+
+  // Avatar : le plus récent.
+  const [avatar] = parRole('avatar');
+  const image = $('#avatar');
+  if (avatar) {
+    image.onload = () => { image.hidden = false; $('#avatar-secours').hidden = true; };
+    image.onerror = () => { image.hidden = true; $('#avatar-secours').hidden = false; };
+    image.src = avatar.src;
+  }
+
+  const accueil = parRole('accueil');
+  $('#photos-accueil').hidden = !accueil.length;
+  $('#photos-accueil').replaceChildren(...accueil.map((p) => figure(p, 'Photo de Janvier Mutenyo')));
+
+  const remplir = (zone, role, texte) => {
+    const liste = parRole(role);
+    if (!liste.length) return afficherEtat(zone, 'Les premières photos seront bientôt disponibles.');
+    zone.replaceChildren(...liste.map((p) => reveler(figure(p, texte))));
+  };
+  remplir($('#amis'), 'amis', 'Janvier Mutenyo avec ses amis');
+  remplir($('#galerie'), 'galerie', 'Photo de la galerie JP25');
+}
+
+async function chargerPhotos() {
+  try {
+    afficherPhotos(await requete(db.from('photos').select('*')
+      .eq('publie', true).order('created_at', { ascending: false })));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherPhotos([]); // serveur indisponible : on garde les photos locales
+  }
+}
+
+/** Fonction commune au parcours et au programme (deux frises chronologiques). */
+async function chargerFrise({ table, zone, tris, vide, contenu }) {
+  try {
+    let q = db.from(table).select('*').eq('publie', true);
+    tris.forEach((colonne) => { q = q.order(colonne); });
+    const lignes = await requete(q);
+    if (!lignes.length) return afficherEtat(zone, vide);
+    zone.replaceChildren(el('ol', { class: 'frise' },
+      ...lignes.map((ligne) => reveler(el('li', {}, ...contenu(ligne))))));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, 'Cette rubrique n’a pas pu être chargée. Actualisez la page.', 'erreur');
+  }
+}
+
+const chargerParcours = () => chargerFrise({
+  table: 'parcours',
+  zone: $('#liste-parcours'),
+  tris: ['ordre', 'created_at'],
+  vide: 'Le récit de mon parcours est en cours d’écriture.',
+  contenu: (p) => [
+    el('span', { class: 'frise__repere' }, p.periode),
+    el('h3', {}, p.titre),
+    el('span', {
+      class: p.type_etape.startsWith('Carrière') ? 'etiquette etiquette--carriere' : 'etiquette'
+    }, p.type_etape),
+    p.recit ? el('p', {}, p.recit) : null
+  ]
+});
+
+const chargerProgramme = () => chargerFrise({
+  table: 'programme',
+  zone: $('#liste-programme'),
+  tris: ['ordre', 'heure'],
+  vide: 'Le programme sera dévoilé bientôt.',
+  contenu: (a) => [
+    el('span', { class: 'frise__repere' }, a.heure.slice(0, 5)),
+    el('h3', {}, a.titre),
+    a.description ? el('p', {}, a.description) : null
+  ]
+});
+
+async function chargerContenuPublic() {
+  const zones = ['#liste-parcours', '#galerie', '#liste-voeux', '#liste-programme'];
+
+  if (!db) {
+    // Clés absentes (ou CDN bloqué) : on l'explique au lieu de laisser la page vide.
+    const message = estConfigure
+      ? 'Connexion au serveur impossible. Vérifiez votre réseau puis actualisez.'
+      : 'Contenu bientôt disponible (Supabase n’est pas encore configuré).';
+    zones.filter((z) => z !== '#galerie').forEach((z) => afficherEtat($(z), message));
+    afficherPhotos([]);
+    afficherDirect({ statut_direct: 'OFFLINE' });
+    return;
+  }
+
+  await Promise.all([
+    chargerConfig().catch((erreur) => {
+      console.error(erreur);
+      afficherDirect({ statut_direct: 'OFFLINE' });
+    }),
+    chargerParcours(),
+    chargerPhotos(),
+    chargerVoeux(),
+    chargerProgramme()
+  ]);
+}
+
+/* ---------------------------------------------------------------------------
+   6. VŒUX (livre d'or)
+   ------------------------------------------------------------------------- */
+async function chargerVoeux() {
+  const zone = $('#liste-voeux');
+  try {
+    const voeux = await requete(db.from('voeux')
+      .select('id, nom, relation, message, created_at, approuve')
+      .eq('approuve', true)
+      .order('created_at', { ascending: false })
+      .limit(200));
+
+    if (!voeux.length) return afficherEtat(zone, 'Aucun vœu publié pour l’instant. Écrivez le premier !');
+
+    zone.replaceChildren(...voeux.map((v) => reveler(el('blockquote', { class: 'carte voeu' },
+      el('p', {}, v.message),
+      el('footer', {},
+        el('strong', {}, v.nom),
+        v.relation ? `, ${v.relation}` : '',
+        el('br'),
+        el('time', { datetime: v.created_at }, formatDateCourte.format(new Date(v.created_at))))
+    ))));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, 'Les vœux n’ont pas pu être chargés. Actualisez la page.', 'erreur');
+  }
+}
+
+function initFormulaireVoeu() {
+  const form = $('#form-voeu');
+  const bouton = $('button[type="submit"]', form);
+  const statut = $('#voeu-statut');
+  let dernierEnvoi = 0;
+
+  form.message.addEventListener('input', () => {
+    $('#voeu-compteur').textContent = `${form.message.value.length} / 600`;
+  });
+
+  form.addEventListener('submit', async (evenement) => {
+    evenement.preventDefault();
+    const nom = form.nom.value.trim();
+    const message = form.message.value.trim();
+
+    if (form.site.value) return; // Un robot a rempli le champ piège.
+    if (!nom || message.length < 2) {
+      return afficherStatut(statut, 'Indiquez votre nom et un message.', true);
+    }
+    if (!db) return afficherStatut(statut, 'L’envoi n’est pas encore activé sur ce site.', true);
+    if (Date.now() - dernierEnvoi < 30000) {
+      return afficherStatut(statut, 'Patientez 30 secondes avant un nouvel envoi.', true);
+    }
+
+    bouton.disabled = true;
+    bouton.textContent = 'Envoi en cours...';
+    afficherStatut(statut, '');
+    try {
+      // Pas de .select() ici : un vœu en attente n'est pas lisible par le public.
+      // « approuve » et « created_at » sont fixés par la base de données.
+      await requete(db.from('voeux').insert({
+        nom, message, relation: form.relation.value.trim() || null
+      }));
+      dernierEnvoi = Date.now();
+      form.reset();
+      $('#voeu-compteur').textContent = '0 / 600';
+      afficherStatut(statut, 'Merci, votre vœu est envoyé ! S’il n’apparaît pas encore, il attend ma validation.');
+      chargerVoeux();
+    } catch (erreur) {
+      console.error(erreur);
+      afficherStatut(statut, 'L’envoi a échoué. Vérifiez votre connexion et réessayez.', true);
+    } finally {
+      bouton.disabled = false;
+      bouton.textContent = 'Envoyer mon vœu';
+    }
+  });
+}
+
+/* ---------------------------------------------------------------------------
+   7. EN DIRECT
+   ------------------------------------------------------------------------- */
+
+/** Transforme un lien YouTube ou Facebook en adresse intégrable (sinon null). */
+function urlIntegrable(url) {
+  const hote = url.hostname.replace(/^(www|m)\./, '');
+  let id = null;
+  if (hote === 'youtu.be') id = url.pathname.slice(1).split('/')[0];
+  if (hote === 'youtube.com') {
+    id = url.searchParams.get('v') || url.pathname.match(/^\/(?:live|embed|shorts)\/([^/]+)/)?.[1];
+  }
+  if (id && /^[\w-]{6,20}$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}`;
+  if (hote === 'facebook.com' && /\/(videos|watch|live)/.test(url.pathname)) {
+    return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url.href)}&show_text=false`;
+  }
+  return null; // Google Meet, Zoom, etc. : on propose un simple bouton.
+}
+
+let signatureDirect = '';
+
+function afficherDirect(config) {
+  const statut = ['LIVE', 'REPLAY'].includes(config.statut_direct) ? config.statut_direct : 'OFFLINE';
+  const url = urlSure(config.url_direct);
+  const signature = JSON.stringify([statut, url?.href, config.message_attente]);
+  if (signature === signatureDirect) return; // Rien n'a changé : on ne coupe pas la vidéo.
+  signatureDirect = signature;
+
+  const badge = $('#badge-direct');
+  badge.className = `badge badge--${statut.toLowerCase()}`;
+  badge.textContent = { LIVE: 'En direct', REPLAY: 'Rediffusion', OFFLINE: 'Hors ligne' }[statut];
+
+  const zone = $('#zone-direct');
+  if (statut === 'OFFLINE') {
+    return afficherEtat(zone, config.message_attente || 'Le direct n’a pas encore commencé. Revenez le jour J !');
+  }
+  if (!url) return afficherEtat(zone, 'Le lien vidéo arrive dans un instant.');
+
+  const integration = urlIntegrable(url);
+  zone.replaceChildren(
+    integration
+      ? el('iframe', {
+          src: integration,
+          title: statut === 'LIVE' ? 'Direct JP25' : 'Rediffusion JP25',
+          allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+          allowfullscreen: true,
+          referrerpolicy: 'strict-origin-when-cross-origin'
+        })
+      : el('p', { class: 'etat' }, 'La vidéo s’ouvre dans un nouvel onglet.'),
+    el('a', { class: 'btn btn--or', href: url.href, target: '_blank', rel: 'noopener noreferrer' },
+      statut === 'LIVE' ? 'Rejoindre le direct' : 'Revoir la fête')
+  );
+}
+
+/* ---------------------------------------------------------------------------
+   8. ADMINISTRATION
+   Chaque écriture est revérifiée par Supabase (RLS). Quand une règle bloque une
+   modification, la base répond « 0 ligne » sans erreur : on le vérifie.
+   ------------------------------------------------------------------------- */
+const statutAdmin = () => $('#admin-statut');
+
+/** Lance une action d'admin avec message de succès ou d'échec. */
+async function action(travail, succes) {
+  try {
+    afficherStatut(statutAdmin(), 'Traitement en cours...');
+    await travail();
+    afficherStatut(statutAdmin(), succes);
+  } catch (erreur) {
+    console.error(erreur);
+    afficherStatut(statutAdmin(), `Échec : ${erreur.message}`, true);
+  }
+}
+
+async function ecrire(promesse) {
+  const lignes = await requete(promesse);
+  if (!lignes?.length) throw new Error('aucune ligne modifiée (droits administrateur manquants ?)');
+  return lignes;
+}
+
+const bouton = (texte, auClic, style = 'btn--clair', attributs = {}) =>
+  el('button', { type: 'button', class: `btn btn--petit ${style}`, onclick: auClic, ...attributs }, texte);
+
+/* --- Programme et parcours : un seul code pour les deux tables ----------- */
+const EDITEURS = {
+  programme: {
+    champs: [
+      { nom: 'heure', libelle: 'Heure', type: 'time', requis: true },
+      { nom: 'titre', libelle: 'Titre', max: 120, requis: true },
+      { nom: 'description', libelle: 'Description', type: 'textarea', max: 1000 }
+    ],
+    resume: (l) => `${l.heure.slice(0, 5)} : ${l.titre}`,
+    detail: (l) => l.description,
+    recharger: () => chargerProgramme()
+  },
+  parcours: {
+    champs: [
+      { nom: 'periode', libelle: 'Période ou année', max: 60, requis: true },
+      { nom: 'titre', libelle: 'Titre', max: 120, requis: true },
+      { nom: 'recit', libelle: 'Récit', type: 'textarea', max: 3000 },
+      { nom: 'type_etape', libelle: 'Type d’étape', type: 'select',
+        options: ['Parcours personnel', 'Formation', 'Projet', 'Carrière Web & Mobile'] }
+    ],
+    resume: (l) => `${l.periode} : ${l.titre}`,
+    detail: (l) => l.recit,
+    recharger: () => chargerParcours()
+  }
+};
+
+const etatEditeur = { programme: { lignes: [], id: null }, parcours: { lignes: [], id: null } };
+
+function construireFormulaire(table) {
+  const form = $(`#form-${table}`);
+  const champs = EDITEURS[table].champs.flatMap((c) => {
+    const id = `${table}-${c.nom}`;
+    const attributs = { id, name: c.nom, required: c.requis, maxlength: c.max };
+    let champ;
+    if (c.type === 'textarea') champ = el('textarea', { ...attributs, rows: 4 });
+    else if (c.type === 'select') champ = el('select', attributs, ...c.options.map((o) => el('option', { value: o }, o)));
+    else champ = el('input', { ...attributs, type: c.type || 'text' });
+    return [el('label', { for: id }, c.libelle), champ];
+  });
+
+  form.append(
+    ...champs,
+    el('label', { class: 'case' }, el('input', { type: 'checkbox', name: 'publie', checked: true }), 'Visible sur le site'),
+    el('button', { type: 'submit', class: 'btn btn--plein' }, 'Ajouter'),
+    el('button', { type: 'button', class: 'btn btn--clair', hidden: true, 'data-annuler': true,
+      onclick: () => reinitialiser(table) }, 'Annuler la modification')
+  );
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { id, lignes } = etatEditeur[table];
+    const valeurs = { publie: form.elements.publie.checked };
+    EDITEURS[table].champs.forEach((c) => {
+      valeurs[c.nom] = form.elements[c.nom].value.trim() || null;
+    });
+    if (!id) valeurs.ordre = lignes.reduce((max, l) => Math.max(max, l.ordre), 0) + 10;
+
+    const envoi = $('button[type="submit"]', form);
+    envoi.disabled = true;
+    action(async () => {
+      await ecrire(id
+        ? db.from(table).update(valeurs).eq('id', id).select()
+        : db.from(table).insert(valeurs).select());
+      reinitialiser(table);
+      await listerEditeur(table);
+    }, id ? 'Modification enregistrée.' : 'Élément ajouté.').finally(() => { envoi.disabled = false; });
+  });
+}
+
+function reinitialiser(table) {
+  const form = $(`#form-${table}`);
+  etatEditeur[table].id = null;
+  form.reset();
+  $('button[type="submit"]', form).textContent = 'Ajouter';
+  $('[data-annuler]', form).hidden = true;
+}
+
+function modifier(table, ligne) {
+  const form = $(`#form-${table}`);
+  etatEditeur[table].id = ligne.id;
+  EDITEURS[table].champs.forEach((c) => {
+    const valeur = ligne[c.nom] ?? '';
+    form.elements[c.nom].value = c.type === 'time' ? valeur.slice(0, 5) : valeur;
+  });
+  form.elements.publie.checked = ligne.publie;
+  $('button[type="submit"]', form).textContent = 'Enregistrer les modifications';
+  $('[data-annuler]', form).hidden = false;
+  form.scrollIntoView({ block: 'start' });
+}
+
+/** Déplace un élément d'un cran, puis renumérote toute la liste. */
+function deplacer(table, index, sens) {
+  const lignes = [...etatEditeur[table].lignes];
+  [lignes[index], lignes[index + sens]] = [lignes[index + sens], lignes[index]];
+  $$(`#admin-${table} button`).forEach((b) => { b.disabled = true; }); // évite les doubles clics
+  action(async () => {
+    await Promise.all(lignes.map((l, i) =>
+      ecrire(db.from(table).update({ ordre: (i + 1) * 10 }).eq('id', l.id).select())));
+  }, 'Ordre mis à jour.').then(() => listerEditeur(table));
+}
+
+async function listerEditeur(table) {
+  const zone = $(`#admin-${table}`);
+  const { resume, detail } = EDITEURS[table];
+  try {
+    const q = db.from(table).select('*').order('ordre');
+    const lignes = await requete(q.order(table === 'programme' ? 'heure' : 'created_at'));
+    etatEditeur[table].lignes = lignes;
+    if (!lignes.length) return afficherEtat(zone, 'Rien pour l’instant. Remplissez le formulaire ci-dessus.');
+
+    zone.replaceChildren(...lignes.map((l, i) => el('article', { class: 'carte element' },
+      el('h4', {}, resume(l) + (l.publie ? '' : ' (masqué)')),
+      detail(l) ? el('p', {}, detail(l)) : null,
+      el('div', { class: 'actions' },
+        bouton('Monter', () => deplacer(table, i, -1), 'btn--clair', { disabled: i === 0 }),
+        bouton('Descendre', () => deplacer(table, i, 1), 'btn--clair', { disabled: i === lignes.length - 1 }),
+        bouton('Modifier', () => modifier(table, l)),
+        bouton('Supprimer', () => {
+          if (!confirm(`Supprimer définitivement « ${resume(l)} » ?`)) return;
+          action(async () => {
+            await ecrire(db.from(table).delete().eq('id', l.id).select());
+            if (etatEditeur[table].id === l.id) reinitialiser(table);
+            await listerEditeur(table);
+          }, 'Élément supprimé.');
+        }, 'btn--danger'))
+    )));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, `Chargement impossible : ${erreur.message}`, 'erreur');
+  }
+}
+
+/* --- Import du parcours depuis un fichier Word ---------------------------- */
+// Bibliothèque « mammoth » : chargée seulement quand l'admin importe un document.
+const URL_MAMMOTH = 'https://cdn.jsdelivr.net/npm/mammoth@1.13.1/mammoth.browser.min.js';
+
+function chargerMammoth() {
+  if (window.mammoth) return Promise.resolve();
+  return new Promise((ok, echec) => {
+    const script = el('script', { src: URL_MAMMOTH });
+    script.onload = () => ok();
+    script.onerror = () => { script.remove(); echec(new Error('lecteur Word inaccessible, vérifiez votre connexion')); };
+    document.head.append(script);
+  });
+}
+
+/** Découpe les lignes du document en étapes : une ligne « année : titre » en ouvre une. */
+function decouperEtapes(lignes) {
+  const annee = '(?:19|20)\\d{2}';
+  const mois = '(?:(?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre)\\s+)?';
+  const entete = new RegExp(
+    `^(?:depuis\\s+|en\\s+)?(${mois}${annee}(?:\\s*(?:-|–|—|à)\\s*(?:${mois}${annee}|aujourd['’]hui|présent))?)`
+    + `\\s*(?:[:|–—-]\\s*(.*))?$`, 'i');
+
+  const etapes = [];
+  let courante = null;
+  for (const ligne of lignes) {
+    const trouve = ligne.match(entete);
+    if (trouve) {
+      courante = { periode: trouve[1], titre: (trouve[2] || '').trim(), recit: [] };
+      etapes.push(courante);
+    } else if (courante) {
+      // Année seule sur sa ligne : la ligne suivante sert de titre.
+      if (!courante.titre) courante.titre = ligne;
+      else courante.recit.push(ligne);
+    }
+    // Ce qui précède la première année (titre du document…) est ignoré.
+  }
+  return etapes.map((e) => ({
+    periode: e.periode.slice(0, 60),
+    titre: (e.titre || e.periode).slice(0, 120),
+    recit: e.recit.join('\n').slice(0, 3000) || null,
+    coupe: e.titre.length > 120 || e.recit.join('\n').length > 3000
+  }));
+}
+
+/** Lit le .docx et renvoie ses paragraphes en texte brut (jamais de HTML affiché). */
+async function lireLignesWord(fichier) {
+  await chargerMammoth();
+  const { value } = await window.mammoth.convertToHtml({ arrayBuffer: await fichier.arrayBuffer() });
+  // DOMParser crée un document inerte : aucun script n'y est exécuté.
+  const doc = new DOMParser().parseFromString(value, 'text/html');
+  doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+  return $$('h1, h2, h3, h4, h5, h6, p, li', doc.body)
+    .filter((n) => !n.querySelector('p, li')) // évite de lire deux fois un même texte
+    .flatMap((n) => n.textContent.split('\n'))
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+function initImportWord() {
+  const form = $('#form-import');
+  const apercu = $('#import-apercu');
+  const types = EDITEURS.parcours.champs.find((c) => c.nom === 'type_etape').options;
+  $('#import-type').append(...types.map((t) => el('option', { value: t }, t)));
+  let etapes = [];
+
+  const afficherApercu = () => {
+    if (!etapes.length) return apercu.replaceChildren();
+    const ajouter = bouton(`Ajouter ces ${etapes.length} étape(s)`, () => {
+      ajouter.disabled = true;
+      action(async () => {
+        const type = $('#import-type').value;
+        const existantes = await requete(db.from('parcours').select('ordre'));
+        const depart = existantes.reduce((max, l) => Math.max(max, l.ordre), 0);
+        // Un seul envoi : tout est ajouté, ou rien.
+        await ecrire(db.from('parcours').insert(etapes.map(({ periode, titre, recit }, i) => ({
+          periode, titre, recit, type_etape: type, ordre: depart + (i + 1) * 10
+        }))).select());
+        etapes = [];
+        form.reset();
+        afficherApercu();
+        await listerEditeur('parcours');
+      }, 'Parcours importé.').finally(() => { ajouter.disabled = false; });
+    }, 'btn--plein');
+
+    apercu.replaceChildren(
+      el('p', {}, 'Aperçu : rien n’est encore enregistré.'),
+      ...etapes.map((e, i) => el('article', { class: 'carte element' },
+        el('h4', {}, `${e.periode} : ${e.titre}`),
+        e.recit ? el('p', {}, e.recit) : null,
+        e.coupe ? el('small', {}, 'Texte trop long : il a été raccourci.') : null,
+        el('div', { class: 'actions' },
+          bouton('Retirer de l’import', () => { etapes.splice(i, 1); afficherApercu(); }))
+      )),
+      ajouter
+    );
+  };
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fichier = $('#import-fichier').files[0];
+    if (!fichier) return;
+    etapes = [];
+    afficherApercu();
+    action(async () => {
+      if (!/\.docx$/i.test(fichier.name)) throw new Error('choisissez un fichier .docx (pas .doc)');
+      if (fichier.size > 5 * 1024 * 1024) throw new Error('document trop lourd (5 Mo maximum)');
+      etapes = decouperEtapes(await lireLignesWord(fichier));
+      if (!etapes.length) throw new Error('aucune ligne commençant par une année n’a été trouvée');
+      afficherApercu();
+    }, 'Document lu. Vérifiez l’aperçu puis confirmez.');
+  });
+}
+
+/* --- Photos -------------------------------------------------------------- */
+
+/** Réduit les grandes images avant l'envoi (économise les données mobiles). */
+async function reduireImage(fichier, tailleMax = 1600) {
+  if (fichier.type === 'image/gif') return fichier; // on garde l'animation
+  const image = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
+  const echelle = Math.min(1, tailleMax / Math.max(image.width, image.height));
+  const toile = el('canvas', {
+    width: Math.round(image.width * echelle), height: Math.round(image.height * echelle)
+  });
+  toile.getContext('2d').drawImage(image, 0, 0, toile.width, toile.height);
+  const blob = await new Promise((ok) => toile.toBlob(ok, 'image/webp', 0.85));
+  return blob || fichier;
+}
+
+function initFormulairePhoto() {
+  const form = $('#form-photo');
+
+  const envoyerUne = async (fichier, role, legende) => {
+    const image = await reduireImage(fichier);
+    if (image.size > 5 * 1024 * 1024) throw new Error(`${fichier.name} est trop lourde (5 Mo maximum)`);
+    const extension = image.type.split('/')[1].replace('jpeg', 'jpg');
+    const chemin = `${role}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
+
+    await requete(db.storage.from(CONFIG.BUCKET).upload(chemin, image, {
+      contentType: image.type, cacheControl: '31536000'
+    }));
+    try {
+      await ecrire(db.from('photos').insert({ chemin, role, legende }).select());
+    } catch (erreur) {
+      // La fiche n'a pas été créée : on retire le fichier devenu orphelin.
+      await db.storage.from(CONFIG.BUCKET).remove([chemin]);
+      throw erreur;
+    }
+  };
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fichiers = Array.from(form.fichier.files);
+    if (!fichiers.length) return;
+    const envoi = $('button[type="submit"]', form);
+    envoi.disabled = true;
+
+    action(async () => {
+      try {
+        for (const [i, fichier] of fichiers.entries()) {
+          envoi.textContent = `Envoi ${i + 1} sur ${fichiers.length}...`;
+          await envoyerUne(fichier, form.role.value, form.legende.value.trim() || null);
+        }
+        form.reset();
+      } finally {
+        await listerPhotos(); // montre aussi les photos passées avant une erreur
+      }
+    }, `${fichiers.length} photo(s) ajoutée(s).`).finally(() => {
+      envoi.disabled = false;
+      envoi.textContent = 'Envoyer les photos';
+    });
+  });
+}
+
+const ROLES_PHOTO = { accueil: 'Page d’accueil', amis: 'Mes amis', galerie: 'Galerie', avatar: 'Avatar' };
+
+/** Fiche d'une photo : on peut changer sa rubrique, son texte, ou la supprimer. */
+function fichePhoto(p) {
+  const role = el('select', { 'aria-label': 'Rubrique' },
+    ...Object.entries(ROLES_PHOTO).map(([v, t]) => el('option', { value: v }, t)));
+  role.value = p.role;
+  const legende = el('input', { type: 'text', maxlength: 200, 'aria-label': 'Texte de la photo',
+    placeholder: 'Texte sous la photo', value: p.legende });
+
+  return el('article', { class: 'carte element' },
+    el('img', { src: urlPublique(p.chemin), alt: p.legende || '', loading: 'lazy' }),
+    role, legende,
+    el('div', { class: 'actions' },
+      bouton('Enregistrer', () => action(async () => {
+        await ecrire(db.from('photos')
+          .update({ role: role.value, legende: legende.value.trim() || null })
+          .eq('id', p.id).select());
+        await listerPhotos();
+      }, 'Photo mise à jour.')),
+      bouton('Supprimer', () => {
+        if (!confirm('Supprimer définitivement cette photo ?')) return;
+        action(async () => {
+          await ecrire(db.from('photos').delete().eq('id', p.id).select());
+          await requete(db.storage.from(CONFIG.BUCKET).remove([p.chemin]));
+          await listerPhotos();
+        }, 'Photo supprimée.');
+      }, 'btn--danger')));
+}
+
+async function listerPhotos() {
+  const zone = $('#admin-photos');
+  try {
+    const photos = await requete(db.from('photos').select('*').order('created_at', { ascending: false }));
+    if (!photos.length) return afficherEtat(zone, 'Aucune photo. Envoyez la première ci-dessus.');
+    zone.replaceChildren(...photos.map(fichePhoto));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, `Chargement impossible : ${erreur.message}`, 'erreur');
+  }
+}
+
+/* --- Événement et direct ------------------------------------------------- */
+
+/** Convertit une date ISO au format attendu par <input type="datetime-local">. */
+function versChampDate(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+const CHAMPS_TEXTE_CONFIG = ['lieu', 'dress_code', 'lien_maps', 'url_direct', 'message_attente',
+  'texte_accueil', 'texte_amis'];
+
+async function remplirConfig() {
+  const form = $('#form-config');
+  // Le bouton reste bloqué tant que les valeurs actuelles ne sont pas chargées,
+  // sinon un formulaire vide pourrait écraser la configuration.
+  const envoi = $('button[type="submit"]', form);
+  envoi.disabled = true;
+  try {
+    const c = await requete(db.from('config_event').select('*').eq('id', 1).single());
+    CHAMPS_TEXTE_CONFIG.forEach((nom) => { form.elements[nom].value = c[nom] || ''; });
+    form.elements.date_evenement.value = versChampDate(c.date_evenement);
+    form.elements.statut_direct.value = c.statut_direct;
+    form.elements.moderation_active.checked = c.moderation_active;
+    envoi.disabled = false;
+  } catch (erreur) {
+    console.error(erreur);
+    afficherStatut(statutAdmin(), `Configuration illisible : ${erreur.message}`, true);
+  }
+}
+
+function initFormulaireConfig() {
+  const form = $('#form-config');
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const champs = form.elements;
+    const valeurs = {
+      date_evenement: champs.date_evenement.value
+        ? new Date(champs.date_evenement.value).toISOString() : null,
+      statut_direct: champs.statut_direct.value,
+      moderation_active: champs.moderation_active.checked,
+      updated_at: new Date().toISOString()
+    };
+    CHAMPS_TEXTE_CONFIG.forEach((nom) => { valeurs[nom] = champs[nom].value.trim() || null; });
+    action(() => ecrire(db.from('config_event').update(valeurs).eq('id', 1).select()),
+      'Événement et direct enregistrés.');
+  });
+}
+
+/* --- Modération des vœux ------------------------------------------------- */
+async function listerVoeuxAdmin() {
+  const zone = $('#admin-voeux');
+  try {
+    const voeux = await requete(db.from('voeux').select('*').order('created_at', { ascending: false }));
+    if (!voeux.length) return afficherEtat(zone, 'Aucun vœu reçu pour l’instant.');
+
+    const attente = voeux.filter((v) => !v.approuve).length;
+    zone.replaceChildren(
+      el('p', {}, `${voeux.length} vœu(x) reçu(s), dont ${attente} non publié(s).`),
+      // Les messages en attente sont affichés en premier.
+      ...[...voeux].sort((a, b) => a.approuve - b.approuve).map((v) => el('article', { class: 'carte element' },
+        el('h4', {}, `${v.nom}${v.relation ? `, ${v.relation}` : ''} (${v.approuve ? 'publié' : 'non publié'})`),
+        el('p', {}, v.message),
+        el('small', {}, formatDateCourte.format(new Date(v.created_at))),
+        el('div', { class: 'actions' },
+          bouton(v.approuve ? 'Masquer' : 'Approuver', () => action(async () => {
+            await ecrire(db.from('voeux').update({ approuve: !v.approuve }).eq('id', v.id).select());
+            await listerVoeuxAdmin();
+          }, v.approuve ? 'Vœu masqué.' : 'Vœu publié.'), v.approuve ? 'btn--clair' : 'btn--plein'),
+          bouton('Supprimer', () => {
+            if (!confirm(`Supprimer définitivement le message de ${v.nom} ?`)) return;
+            action(async () => {
+              await ecrire(db.from('voeux').delete().eq('id', v.id).select());
+              await listerVoeuxAdmin();
+            }, 'Vœu supprimé.');
+          }, 'btn--danger'))
+      ))
+    );
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, `Chargement impossible : ${erreur.message}`, 'erreur');
+  }
+}
+
+/* --- Connexion ----------------------------------------------------------- */
+const CHARGEURS_ONGLETS = {
+  photos: listerPhotos,
+  programme: () => listerEditeur('programme'),
+  parcours: () => listerEditeur('parcours'),
+  config: remplirConfig,
+  voeux: listerVoeuxAdmin
+};
+let ongletActif = 'photos';
+
+function ouvrirOnglet(nom) {
+  ongletActif = nom;
+  $$('[data-onglet]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.onglet === nom)));
+  $$('[data-panneau]').forEach((p) => { p.hidden = p.dataset.panneau !== nom; });
+  afficherStatut(statutAdmin(), '');
+  CHARGEURS_ONGLETS[nom]();
+}
+
+let utilisateurAffiche = null;
+
+async function majSession(session) {
+  const form = $('#form-connexion');
+  const statut = $('#connexion-statut');
+  const identifiant = session?.user?.id || null;
+  if (identifiant && identifiant === utilisateurAffiche) return; // simple renouvellement du jeton
+
+  let autorise = false;
+  if (session) {
+    const { data, error } = await db.rpc('is_admin');
+    autorise = !error && data === true;
+    if (!autorise) {
+      afficherStatut(statut, error
+        ? 'Vérification impossible. Le script schema.sql a-t-il été exécuté ?'
+        : 'Ce compte n’est pas administrateur (voir le README, étape 4).', true);
+      await db.auth.signOut();
+    }
+  }
+
+  utilisateurAffiche = autorise ? identifiant : null;
+  form.hidden = autorise;
+  $('#tableau-bord').hidden = !autorise;
+  if (autorise) {
+    form.reset();
+    afficherStatut(statut, '');
+    $('#admin-qui').textContent = `Connecté : ${session.user.email}`;
+    ouvrirOnglet(ongletActif);
+  } else {
+    // On efface les données d'administration restées à l'écran.
+    $$('.admin__liste').forEach((z) => z.replaceChildren());
+    $('#form-import').reset();
+  }
+}
+
+function initAdmin() {
+  construireFormulaire('programme');
+  construireFormulaire('parcours');
+  initImportWord();
+  initFormulairePhoto();
+  initFormulaireConfig();
+  $$('[data-onglet]').forEach((b) => b.addEventListener('click', () => ouvrirOnglet(b.dataset.onglet)));
+
+  const form = $('#form-connexion');
+  const statut = $('#connexion-statut');
+
+  if (!db) {
+    $('button[type="submit"]', form).disabled = true;
+    afficherStatut(statut, 'Renseignez d’abord les clés Supabase dans app.js.', true);
+    form.addEventListener('submit', (e) => e.preventDefault());
+    return;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const envoi = $('button[type="submit"]', form);
+    envoi.disabled = true;
+    afficherStatut(statut, 'Connexion en cours...');
+    const { error } = await db.auth.signInWithPassword({
+      email: form.email.value.trim(), password: form.password.value
+    });
+    envoi.disabled = false;
+    if (error) afficherStatut(statut, 'E-mail ou mot de passe incorrect, ou connexion impossible.', true);
+    else form.password.value = '';
+  });
+
+  $('#btn-deconnexion').addEventListener('click', () => db.auth.signOut());
+
+  // setTimeout : Supabase déconseille d'appeler l'API directement dans ce rappel.
+  db.auth.onAuthStateChange((_evenement, session) => setTimeout(() => majSession(session), 0));
+}
+
+/* ---------------------------------------------------------------------------
+   9. DÉMARRAGE
+   ------------------------------------------------------------------------- */
+function demarrer() {
+  initNavigation();
+  initPartage();
+  initFormulaireVoeu();
+  initAdmin();
+  lancerConfettis();
+
+  majDecompte();
+  setInterval(majDecompte, 1000);
+
+  ['#liste-parcours', '#galerie', '#amis', '#liste-voeux', '#liste-programme', '#zone-direct']
+    .forEach((z) => afficherEtat($(z), 'Chargement...', 'chargement'));
+  chargerContenuPublic();
+
+  // Le statut du direct se met à jour tout seul, sans recharger la page.
+  if (db) {
+    setInterval(() => {
+      if (!document.hidden) chargerConfig().catch(console.error);
+    }, CONFIG.ACTUALISATION_MS);
+  }
+}
+
+demarrer();
