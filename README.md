@@ -108,6 +108,10 @@ Ouvrez `.../#admin`, connectez-vous, puis :
 Pour le parcours, vous pouvez aussi **importer un fichier Word (.docx)**. Chaque étape commence par une ligne avec l'année (« 2020 : Titre » ou « 2022 - 2024 : Titre »), suivie du récit. Un aperçu s'affiche avant l'enregistrement, et l'import ajoute les étapes sans effacer les anciennes.
 
 3. **Parcours** et **Programme** : ajoutez les étapes et les activités, ordonnez-les avec Monter et Descendre.
+**Ambitions** : ajoutez-les dans l'onglet du même nom. **Arrière-plan** : envoyez une photo avec le rôle **Arrière-plan de l'accueil**.
+
+**Photos des vœux** : les invités peuvent joindre une photo. Elle est rangée dans un bucket privé et n'est visible qu'après votre approbation.
+
 4. **Vœux** : approuvez, masquez ou supprimez les messages.
 
 ### Le jour J

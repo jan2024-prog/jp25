@@ -18,6 +18,7 @@ const CONFIG = {
   SUPABASE_URL: 'https://zvlxwfrppyowdupdyrag.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_01M4vxPsVt-lZmZ8quaELQ_do8ZXlwz',
   BUCKET: 'medias',
+  BUCKET_VOEUX: 'voeux', // bucket privé des photos jointes aux vœux
   // Date de repli, utilisée tant qu'aucune date n'est enregistrée dans l'admin.
   // Anniversaire : 1er janvier 2027 à minuit (format AAAA-MM-JJTHH:MM:SS+01:00).
   DATE_REPLI: '2027-01-01T00:00:00+01:00',
@@ -29,7 +30,8 @@ const CONFIG = {
     avatar: ['images/avatar.jpg'],
     accueil: [1, 2, 3, 4].map((n) => `images/accueil-${n}.jpg`),
     amis: [1, 2, 3, 4, 5].map((n) => `images/amis-${n}.jpg`),
-    galerie: [1, 2].map((n) => `images/galerie-${n}.jpg`)
+    galerie: [1, 2].map((n) => `images/galerie-${n}.jpg`),
+    fond: [] // l'image par défaut est déjà écrite dans index.html
   }
 };
 
@@ -255,6 +257,13 @@ function afficherPhotos(photos) {
     el('img', { src: photo.src, alt: photo.legende || texte, loading: 'lazy' }),
     photo.legende ? el('figcaption', {}, photo.legende) : null);
 
+  // Arrière-plan : la photo « fond » la plus récente remplace l'image par défaut.
+  const [fond] = parRole('fond');
+  if (fond) {
+    $('#fond-large').srcset = fond.src;
+    $('#fond-mobile').src = fond.src;
+  }
+
   // Avatar : le plus récent.
   const [avatar] = parRole('avatar');
   const image = $('#avatar');
@@ -329,8 +338,24 @@ const chargerProgramme = () => chargerFrise({
   ]
 });
 
+const chargerAmbitions = async () => {
+  const zone = $('#liste-ambitions');
+  const vide = 'Mes ambitions seront bientôt présentées ici.';
+  try {
+    const lignes = await requete(db.from('ambitions').select('*')
+      .eq('publie', true).order('ordre').order('created_at'));
+    if (!lignes.length) return afficherEtat(zone, vide);
+    zone.replaceChildren(...lignes.map((a) => reveler(el('article', { class: 'ambition' },
+      el('h3', {}, a.titre),
+      a.description ? el('p', {}, a.description) : null))));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, vide);
+  }
+};
+
 async function chargerContenuPublic() {
-  const zones = ['#liste-parcours', '#galerie', '#liste-voeux', '#liste-programme'];
+  const zones = ['#liste-parcours', '#liste-ambitions', '#galerie', '#liste-voeux', '#liste-programme'];
 
   if (!db) {
     // Clés absentes (ou CDN bloqué) : on l'explique au lieu de laisser la page vide.
@@ -349,6 +374,7 @@ async function chargerContenuPublic() {
       afficherDirect({ statut_direct: 'OFFLINE' });
     }),
     chargerParcours(),
+    chargerAmbitions(),
     chargerPhotos(),
     chargerVoeux(),
     chargerProgramme()
@@ -358,18 +384,31 @@ async function chargerContenuPublic() {
 /* ---------------------------------------------------------------------------
    6. VŒUX (livre d'or)
    ------------------------------------------------------------------------- */
+/** Le bucket des vœux est privé : on demande des liens temporaires (1 heure). */
+async function liensPhotosVoeux(voeux) {
+  const chemins = voeux.map((v) => v.photo_chemin).filter(Boolean);
+  if (!chemins.length) return {};
+  const { data, error } = await db.storage.from(CONFIG.BUCKET_VOEUX).createSignedUrls(chemins, 3600);
+  if (error) { console.error(error); return {}; }
+  return Object.fromEntries(data.filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
+}
+
 async function chargerVoeux() {
   const zone = $('#liste-voeux');
   try {
     const voeux = await requete(db.from('voeux')
-      .select('id, nom, relation, message, created_at, approuve')
+      .select('*')
       .eq('approuve', true)
       .order('created_at', { ascending: false })
       .limit(200));
 
     if (!voeux.length) return afficherEtat(zone, 'Aucun vœu publié pour l’instant. Écrivez le premier !');
 
+    const photos = await liensPhotosVoeux(voeux);
     zone.replaceChildren(...voeux.map((v) => reveler(el('blockquote', { class: 'carte voeu' },
+      photos[v.photo_chemin]
+        ? el('img', { class: 'voeu__photo', src: photos[v.photo_chemin], alt: `Photo de ${v.nom}`, loading: 'lazy' })
+        : null,
       el('p', {}, v.message),
       el('footer', {},
         el('strong', {}, v.nom),
@@ -388,6 +427,22 @@ function initFormulaireVoeu() {
   const bouton = $('button[type="submit"]', form);
   const statut = $('#voeu-statut');
   let dernierEnvoi = 0;
+  let photo = null; // fichier choisi par l'invité
+
+  const apercu = $('#voeu-apercu');
+  const choisirPhoto = (fichier) => {
+    const image = $('img', apercu);
+    if (image.src) URL.revokeObjectURL(image.src);
+    photo = fichier || null;
+    apercu.hidden = !photo;
+    if (photo) image.src = URL.createObjectURL(photo);
+    else image.removeAttribute('src');
+    $('#voeu-camera').value = '';
+    $('#voeu-galerie').value = '';
+  };
+  ['#voeu-camera', '#voeu-galerie'].forEach((s) =>
+    $(s).addEventListener('change', (e) => { if (e.target.files[0]) choisirPhoto(e.target.files[0]); }));
+  $('#voeu-retirer').addEventListener('click', () => choisirPhoto(null));
 
   form.message.addEventListener('input', () => {
     $('#voeu-compteur').textContent = `${form.message.value.length} / 600`;
@@ -413,11 +468,19 @@ function initFormulaireVoeu() {
     try {
       // Pas de .select() ici : un vœu en attente n'est pas lisible par le public.
       // « approuve » et « created_at » sont fixés par la base de données.
-      await requete(db.from('voeux').insert({
-        nom, message, relation: form.relation.value.trim() || null
-      }));
+      const voeu = { nom, message, relation: form.relation.value.trim() || null };
+      if (photo) {
+        // La photo est réduite en JPEG (ce qui retire aussi la position GPS).
+        const image = await reduireImage(photo, 900, 'image/jpeg');
+        const chemin = `public/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.jpg`;
+        await requete(db.storage.from(CONFIG.BUCKET_VOEUX)
+          .upload(chemin, image, { contentType: 'image/jpeg' }));
+        voeu.photo_chemin = chemin;
+      }
+      await requete(db.from('voeux').insert(voeu));
       dernierEnvoi = Date.now();
       form.reset();
+      choisirPhoto(null);
       $('#voeu-compteur').textContent = '0 / 600';
       afficherStatut(statut, 'Merci, votre vœu est envoyé ! S’il n’apparaît pas encore, il attend ma validation.');
       chargerVoeux();
@@ -515,6 +578,15 @@ const bouton = (texte, auClic, style = 'btn--clair', attributs = {}) =>
 
 /* --- Programme et parcours : un seul code pour les deux tables ----------- */
 const EDITEURS = {
+  ambitions: {
+    champs: [
+      { nom: 'titre', libelle: 'Ambition', max: 120, requis: true },
+      { nom: 'description', libelle: 'Explication', type: 'textarea', max: 1500 }
+    ],
+    resume: (l) => l.titre,
+    detail: (l) => l.description,
+    recharger: () => chargerAmbitions()
+  },
   programme: {
     champs: [
       { nom: 'heure', libelle: 'Heure', type: 'time', requis: true },
@@ -539,7 +611,7 @@ const EDITEURS = {
   }
 };
 
-const etatEditeur = { programme: { lignes: [], id: null }, parcours: { lignes: [], id: null } };
+const etatEditeur = { ambitions: { lignes: [], id: null }, programme: { lignes: [], id: null }, parcours: { lignes: [], id: null } };
 
 function construireFormulaire(table) {
   const form = $(`#form-${table}`);
@@ -761,15 +833,15 @@ function initImportWord() {
 /* --- Photos -------------------------------------------------------------- */
 
 /** Réduit les grandes images avant l'envoi (économise les données mobiles). */
-async function reduireImage(fichier, tailleMax = 1600) {
-  if (fichier.type === 'image/gif') return fichier; // on garde l'animation
+async function reduireImage(fichier, tailleMax = 1600, format = 'image/webp') {
+  if (fichier.type === 'image/gif' && format === 'image/webp') return fichier; // on garde l'animation
   const image = await createImageBitmap(fichier, { imageOrientation: 'from-image' });
   const echelle = Math.min(1, tailleMax / Math.max(image.width, image.height));
   const toile = el('canvas', {
     width: Math.round(image.width * echelle), height: Math.round(image.height * echelle)
   });
   toile.getContext('2d').drawImage(image, 0, 0, toile.width, toile.height);
-  const blob = await new Promise((ok) => toile.toBlob(ok, 'image/webp', 0.85));
+  const blob = await new Promise((ok) => toile.toBlob(ok, format, 0.82));
   return blob || fichier;
 }
 
@@ -818,7 +890,7 @@ function initFormulairePhoto() {
   });
 }
 
-const ROLES_PHOTO = { accueil: 'Page d’accueil', amis: 'Mes amis', galerie: 'Galerie', avatar: 'Avatar' };
+const ROLES_PHOTO = { accueil: 'Page d’accueil', amis: 'Mes amis', galerie: 'Galerie', avatar: 'Avatar', fond: 'Arrière-plan de l’accueil' };
 
 /** Fiche d'une photo : on peut changer sa rubrique, son texte, ou la supprimer. */
 function fichePhoto(p) {
@@ -917,11 +989,13 @@ async function listerVoeuxAdmin() {
     if (!voeux.length) return afficherEtat(zone, 'Aucun vœu reçu pour l’instant.');
 
     const attente = voeux.filter((v) => !v.approuve).length;
+    const photos = await liensPhotosVoeux(voeux);
     zone.replaceChildren(
       el('p', {}, `${voeux.length} vœu(x) reçu(s), dont ${attente} non publié(s).`),
       // Les messages en attente sont affichés en premier.
       ...[...voeux].sort((a, b) => a.approuve - b.approuve).map((v) => el('article', { class: 'carte element' },
         el('h4', {}, `${v.nom}${v.relation ? `, ${v.relation}` : ''} (${v.approuve ? 'publié' : 'non publié'})`),
+        photos[v.photo_chemin] ? el('img', { src: photos[v.photo_chemin], alt: `Photo envoyée par ${v.nom}` }) : null,
         el('p', {}, v.message),
         el('small', {}, formatDateCourte.format(new Date(v.created_at))),
         el('div', { class: 'actions' },
@@ -933,6 +1007,7 @@ async function listerVoeuxAdmin() {
             if (!confirm(`Supprimer définitivement le message de ${v.nom} ?`)) return;
             action(async () => {
               await ecrire(db.from('voeux').delete().eq('id', v.id).select());
+              if (v.photo_chemin) await requete(db.storage.from(CONFIG.BUCKET_VOEUX).remove([v.photo_chemin]));
               await listerVoeuxAdmin();
             }, 'Vœu supprimé.');
           }, 'btn--danger'))
@@ -947,6 +1022,7 @@ async function listerVoeuxAdmin() {
 /* --- Connexion ----------------------------------------------------------- */
 const CHARGEURS_ONGLETS = {
   photos: listerPhotos,
+  ambitions: () => listerEditeur('ambitions'),
   programme: () => listerEditeur('programme'),
   parcours: () => listerEditeur('parcours'),
   config: remplirConfig,
@@ -998,6 +1074,7 @@ async function majSession(session) {
 }
 
 function initAdmin() {
+  construireFormulaire('ambitions');
   construireFormulaire('programme');
   construireFormulaire('parcours');
   initImportWord();
@@ -1037,7 +1114,21 @@ function initAdmin() {
 /* ---------------------------------------------------------------------------
    9. DÉMARRAGE
    ------------------------------------------------------------------------- */
+/** Un clic sur une photo l'affiche en grand. */
+function initVisionneuse() {
+  const boite = $('#visionneuse');
+  document.addEventListener('click', (e) => {
+    const image = e.target.closest('main .galerie img, .photos-accueil img, .voeu__photo');
+    if (!image || !boite.showModal) return;
+    $('img', boite).src = image.src;
+    $('img', boite).alt = image.alt;
+    boite.showModal();
+  });
+  boite.addEventListener('click', (e) => { if (e.target === boite) boite.close(); });
+}
+
 function demarrer() {
+  initVisionneuse();
   initNavigation();
   initPartage();
   initFormulaireVoeu();
@@ -1047,7 +1138,7 @@ function demarrer() {
   majDecompte();
   setInterval(majDecompte, 1000);
 
-  ['#liste-parcours', '#galerie', '#amis', '#liste-voeux', '#liste-programme', '#zone-direct']
+  ['#liste-parcours', '#liste-ambitions', '#galerie', '#amis', '#liste-voeux', '#liste-programme', '#zone-direct']
     .forEach((z) => afficherEtat($(z), 'Chargement...', 'chargement'));
   chargerContenuPublic();
 

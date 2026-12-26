@@ -72,7 +72,7 @@ create table if not exists public.parcours (
 create table if not exists public.photos (
   id         uuid primary key default gen_random_uuid(),
   chemin     text not null unique,           -- chemin du fichier dans le bucket « medias »
-  role       text not null default 'galerie' check (role in ('avatar', 'galerie', 'accueil', 'amis')),
+  role       text not null default 'galerie' check (role in ('avatar', 'galerie', 'accueil', 'amis', 'fond')),
   legende    text check (char_length(legende) <= 200),
   publie     boolean not null default true,
   created_at timestamptz not null default now()
@@ -90,7 +90,7 @@ create table if not exists public.voeux (
 -- Met à jour la liste des rôles si la table existait déjà.
 alter table public.photos drop constraint if exists photos_role_check;
 alter table public.photos add constraint photos_role_check
-  check (role in ('avatar', 'galerie', 'accueil', 'amis'));
+  check (role in ('avatar', 'galerie', 'accueil', 'amis', 'fond'));
 
 -- Textes personnalisables du site.
 alter table public.config_event add column if not exists texte_accueil text;
@@ -256,7 +256,120 @@ create policy "medias suppression admin" on storage.objects
   for delete to authenticated using (bucket_id = 'medias' and public.is_admin());
 
 -- ----------------------------------------------------------------------------
--- 8. DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
+-- 8. MES AMBITIONS
+-- ----------------------------------------------------------------------------
+create table if not exists public.ambitions (
+  id          uuid primary key default gen_random_uuid(),
+  titre       text not null check (char_length(titre) between 1 and 120),
+  description text check (char_length(description) <= 1500),
+  ordre       integer not null default 0,
+  publie      boolean not null default true,
+  created_at  timestamptz not null default now()
+);
+create index if not exists idx_ambitions_ordre on public.ambitions (ordre);
+
+revoke all on public.ambitions from anon, authenticated;
+grant select on public.ambitions to anon, authenticated;
+grant insert, update, delete on public.ambitions to authenticated;
+alter table public.ambitions enable row level security;
+
+drop policy if exists "ambitions lecture publique" on public.ambitions;
+create policy "ambitions lecture publique" on public.ambitions
+  for select to anon, authenticated using (publie);
+
+drop policy if exists "ambitions gestion admin" on public.ambitions;
+create policy "ambitions gestion admin" on public.ambitions
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- ----------------------------------------------------------------------------
+-- 9. PHOTO JOINTE À UN VŒU
+--    Bucket PRIVÉ : une photo n'est visible du public qu'après approbation
+--    du vœu. Un vœu avec photo attend toujours votre validation.
+-- ----------------------------------------------------------------------------
+alter table public.voeux add column if not exists photo_chemin text;
+alter table public.voeux drop constraint if exists voeux_photo_format;
+alter table public.voeux add constraint voeux_photo_format
+  check (photo_chemin is null or photo_chemin ~ '^public/[0-9a-z-]+\.jpg$');
+create unique index if not exists idx_voeux_photo on public.voeux (photo_chemin);
+
+create or replace function public.preparer_voeu()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if public.is_admin() then
+    return new;
+  end if;
+
+  if (select count(*) from public.voeux
+      where created_at > now() - interval '1 minute') >= 20 then
+    raise exception 'Trop de messages en même temps. Réessayez dans une minute.';
+  end if;
+
+  new.id         := gen_random_uuid();
+  new.created_at := now();
+  new.approuve   := new.photo_chemin is null and not coalesce(
+    (select moderation_active from public.config_event where id = 1), true);
+  return new;
+end;
+$$;
+
+drop policy if exists "voeux envoi public" on public.voeux;
+create policy "voeux envoi public" on public.voeux
+  for insert to anon, authenticated
+  with check (
+    public.is_admin()
+    or approuve = (photo_chemin is null and not coalesce(
+      (select c.moderation_active from public.config_event c where c.id = 1), true))
+  );
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('voeux', 'voeux', false, 1048576, array['image/jpeg'])
+on conflict (id) do update
+  set public             = excluded.public,
+      file_size_limit    = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+-- Limite anti-abus : 20 envois de photos par minute pour tout le site.
+create or replace function public.envoi_photo_voeu_permis()
+returns boolean
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  select count(*) < 20 from storage.objects
+  where bucket_id = 'voeux' and created_at > now() - interval '1 minute';
+$$;
+grant execute on function public.envoi_photo_voeu_permis() to anon, authenticated;
+
+drop policy if exists "photo voeu envoi" on storage.objects;
+create policy "photo voeu envoi" on storage.objects
+  for insert to anon, authenticated
+  with check (
+    bucket_id = 'voeux'
+    and name ~ '^public/[0-9a-z-]+\.jpg$'
+    and public.envoi_photo_voeu_permis()
+  );
+
+drop policy if exists "photo voeu lecture" on storage.objects;
+create policy "photo voeu lecture" on storage.objects
+  for select to anon, authenticated
+  using (
+    bucket_id = 'voeux'
+    and (public.is_admin() or exists (
+      select 1 from public.voeux v
+      where v.photo_chemin = storage.objects.name and v.approuve))
+  );
+
+drop policy if exists "photo voeu suppression" on storage.objects;
+create policy "photo voeu suppression" on storage.objects
+  for delete to authenticated using (bucket_id = 'voeux' and public.is_admin());
+
+-- ----------------------------------------------------------------------------
+-- DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
 --    1) Créez votre compte dans Authentication > Users > Add user.
 --    2) Remplacez l'e-mail ci-dessous, retirez les « -- » et exécutez.
 -- ----------------------------------------------------------------------------

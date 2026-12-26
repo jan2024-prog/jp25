@@ -40,6 +40,7 @@
         <ul>
           <li><a href="#accueil">Accueil</a></li>
           <li><a href="#parcours">Historique et Parcours</a></li>
+          <li><a href="#ambitions">Mes ambitions</a></li>
           <li><a href="#evenement">Événement</a></li>
           <li><a href="#voeux">Vœux</a></li>
           <li><a href="#programme">Programme</a></li>
@@ -53,31 +54,26 @@
   <main id="contenu">
     <!-- ============================ ACCUEIL ============================ -->
     <section id="accueil" class="hero">
+      <!-- Photo de fond assombrie (rôle « fond » dans l'admin) -->
+      <picture class="hero__fond">
+        <source id="fond-large" media="(min-width: 880px)" srcset="images/fond-large.jpg">
+        <img id="fond-mobile" src="images/fond-mobile.jpg" alt="">
+      </picture>
       <div id="confettis" class="confettis" aria-hidden="true"></div>
-      <div class="conteneur hero__grille">
-        <div class="hero__texte">
-          <h1>JP25 : Janvier Mutenyo fête ses 25&nbsp;ans&nbsp;!</h1>
-          <p class="hero__sous-titre">Et lance officiellement sa carrière dans le développement Web et Mobile</p>
-          <p id="texte-accueil" class="hero__accroche">Un quart de siècle et un nouveau chapitre professionnel. Célébrons ensemble ces deux étapes importantes.</p>
-          <div class="actions">
-            <a class="btn btn--or" href="#voeux">Laisser un message</a>
-            <a class="btn btn--contour" href="#programme">Voir le programme</a>
-          </div>
-        </div>
 
+      <div class="conteneur hero__contenu">
+        <span class="hero__chiffre" aria-hidden="true">25</span>
         <div class="portrait">
-          <span class="portrait__chiffre" aria-hidden="true">25</span>
-          <div class="portrait__cadre">
-            <!-- Affiché tant qu'aucun avatar n'est disponible -->
-            <span id="avatar-secours" class="portrait__secours" role="img" aria-label="Initiales de Janvier Mutenyo">JM</span>
-            <img id="avatar" alt="Portrait de Janvier Mutenyo" hidden>
-          </div>
+          <span id="avatar-secours" class="portrait__secours" role="img" aria-label="Initiales de Janvier Mutenyo">JM</span>
+          <img id="avatar" alt="Portrait de Janvier Mutenyo" hidden>
         </div>
-      </div>
-
-      <div class="conteneur">
-        <!-- Photos de rôle « accueil », ajoutées depuis l'admin -->
-        <div id="photos-accueil" class="photos-accueil" hidden></div>
+        <h1>JP25 : Janvier Mutenyo fête ses 25&nbsp;ans&nbsp;!</h1>
+        <p class="hero__sous-titre">Et lance officiellement sa carrière dans le développement Web et Mobile</p>
+        <p id="texte-accueil" class="hero__accroche">Un quart de siècle et un nouveau chapitre professionnel. Célébrons ensemble ces deux étapes importantes.</p>
+        <div class="actions">
+          <a class="btn btn--or" href="#voeux">Laisser un message</a>
+          <a class="btn btn--contour" href="#programme">Voir le programme</a>
+        </div>
 
         <div class="decompte" role="timer" aria-labelledby="decompte-titre">
           <p id="decompte-titre" class="decompte__titre">La fête commence dans</p>
@@ -91,6 +87,11 @@
       </div>
     </section>
 
+    <!-- Bande de photos (rôle « accueil ») -->
+    <div class="bande">
+      <div class="conteneur"><div id="photos-accueil" class="photos-accueil" hidden></div></div>
+    </div>
+
     <!-- ========================= PARCOURS ========================= -->
     <section id="parcours" class="section">
       <div class="conteneur conteneur--etroit">
@@ -101,6 +102,15 @@
         <h3 class="titre-amis">Mes amis</h3>
         <p id="texte-amis" class="intro">Les personnes qui partagent mon chemin.</p>
         <div id="amis" class="galerie" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ========================= AMBITIONS ========================= -->
+    <section id="ambitions" class="section section--nuit">
+      <div class="conteneur">
+        <h2>Mes ambitions</h2>
+        <p class="intro">Ce que je veux construire dans les années à venir.</p>
+        <div id="liste-ambitions" class="ambitions" aria-live="polite"></div>
       </div>
     </section>
 
@@ -139,6 +149,23 @@
             <label for="voeu-message">Message</label>
             <textarea id="voeu-message" name="message" rows="5" minlength="2" maxlength="600" required></textarea>
             <small id="voeu-compteur" class="aide">0 / 600</small>
+
+            <fieldset class="photo-voeu">
+              <legend>Votre photo (facultatif)</legend>
+              <div class="actions">
+                <label class="btn btn--clair btn--petit">Prendre une photo
+                  <input id="voeu-camera" class="sr-only" type="file" accept="image/*" capture="user">
+                </label>
+                <label class="btn btn--clair btn--petit">Choisir une photo
+                  <input id="voeu-galerie" class="sr-only" type="file" accept="image/*">
+                </label>
+              </div>
+              <div id="voeu-apercu" class="photo-voeu__apercu" hidden>
+                <img alt="Aperçu de votre photo">
+                <button id="voeu-retirer" type="button" class="btn btn--danger btn--petit">Retirer la photo</button>
+              </div>
+              <small class="aide-photo">Elle sera publiée avec votre message, après validation.</small>
+            </fieldset>
 
             <!-- Champ piège invisible : seuls les robots le remplissent -->
             <div class="piege" aria-hidden="true">
@@ -207,6 +234,7 @@
           <button type="button" data-onglet="photos" aria-pressed="true">Photos</button>
           <button type="button" data-onglet="programme" aria-pressed="false">Programme</button>
           <button type="button" data-onglet="parcours" aria-pressed="false">Parcours</button>
+          <button type="button" data-onglet="ambitions" aria-pressed="false">Ambitions</button>
           <button type="button" data-onglet="config" aria-pressed="false">Événement et direct</button>
           <button type="button" data-onglet="voeux" aria-pressed="false">Vœux</button>
         </div>
@@ -223,6 +251,7 @@
               <option value="accueil">Page d'accueil</option>
               <option value="amis">Mes amis</option>
               <option value="galerie">Galerie</option>
+              <option value="fond">Arrière-plan de l'accueil</option>
               <option value="avatar">Avatar (photo de profil)</option>
             </select>
             <label for="photo-legende">Légende (facultatif)</label>
@@ -250,6 +279,11 @@
           <div id="import-apercu" class="admin__liste"></div>
           <form id="form-parcours" class="carte formulaire"></form>
           <div id="admin-parcours" class="admin__liste"></div>
+        </div>
+
+        <div data-panneau="ambitions" hidden>
+          <form id="form-ambitions" class="carte formulaire"></form>
+          <div id="admin-ambitions" class="admin__liste"></div>
         </div>
 
         <!-- Événement et direct -->
@@ -292,6 +326,12 @@
       </div>
     </div>
   </section>
+
+  <!-- Agrandissement d'une photo -->
+  <dialog id="visionneuse" class="visionneuse" aria-label="Photo agrandie">
+    <img alt="">
+    <form method="dialog"><button class="btn btn--clair">Fermer</button></form>
+  </dialog>
 
   <!-- ============================ PIED DE PAGE ============================ -->
   <footer class="pied">
