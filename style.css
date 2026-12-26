@@ -23,7 +23,7 @@
   --rayon: 12px;
   --titre: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
   --corps: "Figtree", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --entete-h: 64px;
+  --entete-h: 111px;
 }
 
 /* 2. Base ------------------------------------------------------------------ */
@@ -58,27 +58,20 @@ a { color: var(--lien); }
 .btn--petit { min-height: 40px; padding: 6px 14px; font-size: .9rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; }
 
-/* 4. Navigation ------------------------------------------------------------ */
+/* 4. Navigation : barre d'onglets toujours visible, comme une application -- */
 .entete { position: sticky; top: 0; z-index: 50; background: var(--nuit); color: var(--blanc); box-shadow: 0 2px 16px rgba(0, 0, 0, .18); }
-.entete__barre { display: flex; align-items: center; justify-content: space-between; height: var(--entete-h); }
-.logo { font: 800 1.5rem var(--titre); color: var(--or); text-decoration: none; }
-.burger { width: 48px; height: 48px; display: grid; place-items: center; background: none; border: 0; color: var(--blanc); cursor: pointer; }
-.burger__traits, .burger__traits::before, .burger__traits::after { display: block; width: 26px; height: 3px; border-radius: 3px; background: currentColor; transition: transform .2s; }
-.burger__traits { position: relative; }
-.burger__traits::before, .burger__traits::after { content: ""; position: absolute; left: 0; }
-.burger__traits::before { transform: translateY(-8px); }
-.burger__traits::after { transform: translateY(8px); }
-.burger[aria-expanded="true"] .burger__traits { background: transparent; }
-.burger[aria-expanded="true"] .burger__traits::before { background: var(--blanc); transform: rotate(45deg); }
-.burger[aria-expanded="true"] .burger__traits::after { background: var(--blanc); transform: rotate(-45deg); }
-
-.menu { display: none; position: absolute; top: var(--entete-h); left: 0; right: 0; background: var(--nuit); padding: 8px 20px 20px; max-height: calc(100vh - var(--entete-h)); overflow-y: auto; }
-.menu.est-ouvert { display: block; }
-.menu ul { list-style: none; margin: 0; padding: 0; }
-.menu a { display: block; padding: 12px 0; color: var(--blanc); text-decoration: none; font-weight: 500; }
-.menu li a { border-bottom: 1px solid rgba(255, 255, 255, .12); }
-.menu li a:hover, .menu li a[aria-current="true"] { color: var(--or); }
-.menu .menu__admin { font-size: .85rem; opacity: .65; }
+.entete__barre { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.logo { display: flex; align-items: center; height: 48px; font: 800 1.5rem var(--titre); color: var(--or); text-decoration: none; }
+.menu__admin { display: flex; align-items: center; height: 48px; color: var(--blanc); font-size: .85rem; text-decoration: none; opacity: .7; }
+/* Sur téléphone, les onglets occupent la seconde ligne, sur toute la largeur */
+.menu { order: 3; width: calc(100% + 40px); margin-inline: -20px; border-top: 1px solid rgba(255, 255, 255, .12); }
+.menu ul { display: flex; margin: 0; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.menu li { flex: 1 1 auto; }
+.menu li a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: 58px; padding: 0 2px; border-bottom: 3px solid transparent; color: #b9c6da; font-size: .625rem; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.menu svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.menu li a:hover { color: var(--blanc); }
+.menu li a[aria-current="true"] { color: var(--or); border-bottom-color: var(--or); }
+.menu__long { display: none; }
 
 /* 5. Accueil : votre photo en fond, assombrie pour rester lisible ---------- */
 .hero { position: relative; isolation: isolate; overflow: hidden; color: var(--blanc); background: var(--nuit); display: flex; align-items: flex-end; min-height: calc(100svh - var(--entete-h)); padding: 48px 0 40px; }
@@ -285,10 +278,15 @@ body.mode-admin main, body.mode-admin .pied, body.mode-admin .entete { display: 
   .voeux .formulaire { position: sticky; top: calc(var(--entete-h) + 16px); }
 }
 @media (min-width: 1160px) {
-  .burger { display: none; }
-  .menu, .menu.est-ouvert { display: flex; align-items: center; gap: 24px; position: static; padding: 0; overflow: visible; }
-  .menu ul { display: flex; gap: 18px; }
-  .menu li a { border: 0; font-size: .95rem; }
+  :root { --entete-h: 64px; }
+  .entete__barre { flex-wrap: nowrap; height: var(--entete-h); }
+  .menu { order: 0; width: auto; margin: 0 0 0 auto; border: 0; }
+  .menu ul { gap: 16px; overflow: visible; }
+  .menu li a { flex-direction: row; gap: 6px; height: 64px; font-size: .85rem; }
+  .menu svg { width: 18px; height: 18px; }
+  .menu__court { display: none; }
+  .menu__long { display: inline; }
+  .menu__admin { margin-left: 18px; }
 }
 
 /* 13. Accessibilité -------------------------------------------------------- */

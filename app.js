@@ -120,27 +120,9 @@ function reveler(noeud) {
 }
 
 /* ---------------------------------------------------------------------------
-   3. NAVIGATION (menu mobile, rubrique active, vue #admin)
+   3. NAVIGATION (onglet actif, vue #admin)
    ------------------------------------------------------------------------- */
 function initNavigation() {
-  const burger = $('.burger');
-  const menu = $('#menu');
-
-  const basculer = (ouvert) => {
-    menu.classList.toggle('est-ouvert', ouvert);
-    burger.setAttribute('aria-expanded', String(ouvert));
-    $('.sr-only', burger).textContent = ouvert ? 'Fermer le menu' : 'Ouvrir le menu';
-  };
-
-  burger.addEventListener('click', () => basculer(!menu.classList.contains('est-ouvert')));
-  menu.addEventListener('click', (e) => { if (e.target.closest('a')) basculer(false); });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && menu.classList.contains('est-ouvert')) {
-      basculer(false);
-      burger.focus();
-    }
-  });
-
   // Met en évidence la rubrique visible à l'écran.
   if ('IntersectionObserver' in window) {
     const espion = new IntersectionObserver((entrees) => {
