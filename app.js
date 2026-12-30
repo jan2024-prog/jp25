@@ -427,11 +427,93 @@ async function chargerContenuPublic() {
    ------------------------------------------------------------------------- */
 /** Le bucket des vœux est privé : on demande des liens temporaires (1 heure). */
 async function liensPhotosVoeux(voeux) {
-  const chemins = voeux.map((v) => v.photo_chemin).filter(Boolean);
+  const chemins = voeux.flatMap((v) => [v.photo_chemin, v.audio_chemin]).filter(Boolean);
   if (!chemins.length) return {};
   const { data, error } = await db.storage.from(CONFIG.BUCKET_VOEUX).createSignedUrls(chemins, 3600);
   if (error) { console.error(error); return {}; }
   return Object.fromEntries(data.filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
+}
+
+const lecteurVocal = (lien, nom) => lien
+  ? el('audio', { class: 'voeu__son', controls: true, preload: 'none', src: lien,
+      'aria-label': `Message vocal de ${nom}` })
+  : null;
+
+/* --- Enregistrement du message vocal ------------------------------------- */
+const DUREE_VOCAL = 60; // secondes
+// Le format dépend du téléphone : on prend le premier que le navigateur sait produire.
+const FORMATS_VOCAL = ['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'];
+const EXTENSIONS_VOCAL = { 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg' };
+
+function initVocal() {
+  const boutonMicro = $('#voeu-micro');
+  const etat = $('#voeu-micro-etat');
+  const ecoute = $('#voeu-ecoute');
+  const lecteur = $('audio', ecoute);
+  let enregistreur = null;
+  let demande = false; // autorisation du micro en attente
+  let son = null;
+
+  const garder = (blob) => {
+    if (lecteur.src) URL.revokeObjectURL(lecteur.src);
+    son = blob;
+    ecoute.hidden = !son;
+    if (son) lecteur.src = URL.createObjectURL(son);
+    else lecteur.removeAttribute('src');
+  };
+
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) $('#voeu-vocal').hidden = true;
+
+  boutonMicro.addEventListener('click', async () => {
+    if (enregistreur) return enregistreur.stop();
+    if (demande) return;
+    demande = true;
+    let flux;
+    try {
+      flux = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const format = FORMATS_VOCAL.find((f) => MediaRecorder.isTypeSupported(f));
+      const rec = new MediaRecorder(flux, { mimeType: format, audioBitsPerSecond: 32000 });
+      const morceaux = [];
+      let reste = DUREE_VOCAL;
+      const afficher = () => { etat.textContent = `Enregistrement... ${reste} s restantes`; };
+      const minuterie = setInterval(() => {
+        reste -= 1;
+        afficher();
+        if (reste <= 0) rec.stop();
+      }, 1000);
+      rec.addEventListener('dataavailable', (e) => morceaux.push(e.data));
+      rec.addEventListener('stop', () => {
+        clearInterval(minuterie);
+        flux.getTracks().forEach((t) => t.stop()); // libère le micro
+        enregistreur = null;
+        boutonMicro.textContent = 'Recommencer';
+        boutonMicro.setAttribute('aria-pressed', 'false');
+        etat.textContent = 'Écoutez votre vocal avant de l’envoyer.';
+        garder(new Blob(morceaux, { type: (rec.mimeType || format).split(';')[0] }));
+      });
+      garder(null);
+      rec.start();
+      enregistreur = rec;
+      boutonMicro.textContent = 'Arrêter';
+      boutonMicro.setAttribute('aria-pressed', 'true');
+      afficher();
+    } catch (erreur) {
+      console.error(erreur);
+      flux?.getTracks().forEach((t) => t.stop());
+      etat.textContent = 'Impossible d’utiliser le micro. Autorisez-le dans votre navigateur, ou ouvrez le site dans Chrome.';
+    } finally {
+      demande = false;
+    }
+  });
+
+  const vider = () => {
+    garder(null);
+    etat.textContent = '';
+    boutonMicro.textContent = 'Enregistrer ma voix';
+  };
+  $('#voeu-effacer-son').addEventListener('click', vider);
+
+  return { son: () => son, enCours: () => Boolean(enregistreur), vider };
 }
 
 /** « Combien de personnes ont écrit, et qui ? » */
@@ -568,6 +650,7 @@ async function chargerVoeux() {
         ? el('img', { class: 'voeu__photo', src: photos[v.photo_chemin], alt: `Photo de ${v.nom}`, loading: 'lazy' })
         : null,
       el('p', {}, v.message),
+      lecteurVocal(photos[v.audio_chemin], v.nom),
       el('footer', {},
         el('strong', {}, v.nom),
         v.relation ? `, ${v.relation}` : '',
@@ -587,6 +670,7 @@ function initFormulaireVoeu() {
   const statut = $('#voeu-statut');
   let dernierEnvoi = 0;
   let photo = null; // fichier choisi par l'invité
+  const vocal = initVocal();
 
   const apercu = $('#voeu-apercu');
   const choisirPhoto = (fichier) => {
@@ -613,8 +697,10 @@ function initFormulaireVoeu() {
     const message = form.message.value.trim();
 
     if (form.site.value) return; // Un robot a rempli le champ piège.
-    if (!nom || message.length < 2) {
-      return afficherStatut(statut, 'Indiquez votre nom et un message.', true);
+    if (vocal.enCours()) return afficherStatut(statut, 'Arrêtez d’abord l’enregistrement.', true);
+    const son = vocal.son();
+    if (!nom || (message.length < 2 && !son)) {
+      return afficherStatut(statut, 'Indiquez votre nom, puis un message écrit ou vocal.', true);
     }
     if (!db) return afficherStatut(statut, 'L’envoi n’est pas encore activé sur ce site.', true);
     if (Date.now() - dernierEnvoi < 30000) {
@@ -627,7 +713,7 @@ function initFormulaireVoeu() {
     try {
       // Pas de .select() ici : un vœu en attente n'est pas lisible par le public.
       // « approuve » et « created_at » sont fixés par la base de données.
-      const voeu = { nom, message, relation: form.relation.value.trim() || null };
+      const voeu = { nom, message: message.length < 2 ? '🎤 Message vocal' : message, relation: form.relation.value.trim() || null };
       if (photo) {
         // La photo est réduite en JPEG (ce qui retire aussi la position GPS).
         const image = await reduireImage(photo, 900, 'image/jpeg');
@@ -636,10 +722,17 @@ function initFormulaireVoeu() {
           .upload(chemin, image, { contentType: 'image/jpeg' }));
         voeu.photo_chemin = chemin;
       }
+      if (son) {
+        const chemin = `public/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${EXTENSIONS_VOCAL[son.type]}`;
+        await requete(db.storage.from(CONFIG.BUCKET_VOEUX)
+          .upload(chemin, son, { contentType: son.type }));
+        voeu.audio_chemin = chemin;
+      }
       await requete(db.from('voeux').insert(voeu));
       dernierEnvoi = Date.now();
       form.reset();
       choisirPhoto(null);
+      vocal.vider();
       $('#voeu-compteur').textContent = '0 / 600';
       afficherStatut(statut, validationVoeux
         ? 'Merci, votre vœu est envoyé ! Il sera visible après ma validation.'
@@ -1210,6 +1303,7 @@ async function listerVoeuxAdmin() {
         el('h4', {}, `${v.nom}${v.relation ? `, ${v.relation}` : ''} (${v.approuve ? 'publié' : 'non publié'})`),
         photos[v.photo_chemin] ? el('img', { src: photos[v.photo_chemin], alt: `Photo envoyée par ${v.nom}` }) : null,
         el('p', {}, v.message),
+        lecteurVocal(photos[v.audio_chemin], v.nom),
         el('small', {}, formatDateCourte.format(new Date(v.created_at))),
         ...commentaires.filter((c) => c.voeu_id === v.id).map((c) => el('div', { class: 'commentaire-admin' },
           el('p', {}, `${c.nom} : ${c.texte}`),
@@ -1226,7 +1320,8 @@ async function listerVoeuxAdmin() {
             if (!confirm(`Supprimer définitivement le message de ${v.nom} ?`)) return;
             action(async () => {
               await ecrire(db.from('voeux').delete().eq('id', v.id).select());
-              if (v.photo_chemin) await requete(db.storage.from(CONFIG.BUCKET_VOEUX).remove([v.photo_chemin]));
+              const fichiers = [v.photo_chemin, v.audio_chemin].filter(Boolean);
+              if (fichiers.length) await requete(db.storage.from(CONFIG.BUCKET_VOEUX).remove(fichiers));
               await listerVoeuxAdmin();
             }, 'Vœu supprimé.');
           }, 'btn--danger'))

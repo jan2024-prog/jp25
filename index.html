@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Figtree:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
   <a class="evitement" href="#contenu">Aller au contenu</a>
@@ -162,8 +162,21 @@
             <input id="voeu-relation" name="relation" type="text" maxlength="60" placeholder="Ami, cousine, collègue…">
 
             <label for="voeu-message">Message</label>
-            <textarea id="voeu-message" name="message" rows="5" minlength="2" maxlength="600" required></textarea>
+            <textarea id="voeu-message" name="message" rows="5" maxlength="600"></textarea>
             <small id="voeu-compteur" class="aide">0 / 600</small>
+
+            <fieldset id="voeu-vocal" class="photo-voeu">
+              <legend>Message vocal (facultatif)</legend>
+              <div class="actions">
+                <button id="voeu-micro" type="button" class="btn btn--clair btn--petit" aria-pressed="false">Enregistrer ma voix</button>
+              </div>
+              <p id="voeu-micro-etat" class="aide" role="status"></p>
+              <div id="voeu-ecoute" class="photo-voeu__apercu" hidden>
+                <audio controls></audio>
+                <button id="voeu-effacer-son" type="button" class="btn btn--danger btn--petit">Effacer le vocal</button>
+              </div>
+              <small class="aide-photo">Une minute au maximum. Avec un vocal, le message écrit devient facultatif.</small>
+            </fieldset>
 
             <fieldset class="photo-voeu">
               <legend>Votre photo (facultatif)</legend>
@@ -360,6 +373,6 @@
 
   <!-- Bibliothèque officielle Supabase (version 2), puis notre code -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>

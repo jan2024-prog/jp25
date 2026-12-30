@@ -505,6 +505,42 @@ alter table public.programme add column if not exists jour date;
 alter table public.programme add column if not exists lieu text check (char_length(lieu) <= 200);
 
 -- ----------------------------------------------------------------------------
+-- 12. VŒUX VOCAUX (rangés avec les photos, dans le bucket privé « voeux »)
+-- ----------------------------------------------------------------------------
+alter table public.voeux add column if not exists audio_chemin text;
+alter table public.voeux drop constraint if exists voeux_audio_format;
+alter table public.voeux add constraint voeux_audio_format
+  check (audio_chemin is null or audio_chemin ~ '^public/[0-9a-z-]+\.(webm|m4a|ogg)$');
+create unique index if not exists idx_voeux_audio on public.voeux (audio_chemin);
+
+update storage.buckets
+set file_size_limit = 2097152,
+    allowed_mime_types = array['image/jpeg', 'audio/webm', 'audio/mp4', 'audio/ogg']
+where id = 'voeux';
+
+drop policy if exists "photo voeu envoi" on storage.objects;
+create policy "photo voeu envoi" on storage.objects
+  for insert to anon, authenticated
+  with check (
+    bucket_id = 'voeux'
+    and name ~ '^public/[0-9a-z-]+\.(jpg|webm|m4a|ogg)$'
+    and public.envoi_photo_voeu_permis()
+  );
+
+drop policy if exists "photo voeu lecture" on storage.objects;
+create policy "photo voeu lecture" on storage.objects
+  for select to anon, authenticated
+  using (
+    bucket_id = 'voeux'
+    and (public.is_admin() or exists (
+      select 1 from public.voeux v
+      where (v.photo_chemin = storage.objects.name or v.audio_chemin = storage.objects.name)
+        and v.approuve))
+  );
+
+notify pgrst, 'reload schema';
+
+-- ----------------------------------------------------------------------------
 -- DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
 --    1) Créez votre compte dans Authentication > Users > Add user.
 --    2) Remplacez l'e-mail ci-dessous, retirez les « -- » et exécutez.
