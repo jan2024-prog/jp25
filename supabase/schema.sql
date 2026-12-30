@@ -500,6 +500,10 @@ drop policy if exists "evenements gestion admin" on public.evenements;
 create policy "evenements gestion admin" on public.evenements
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
+-- Date et lieu de chaque activité du programme.
+alter table public.programme add column if not exists jour date;
+alter table public.programme add column if not exists lieu text check (char_length(lieu) <= 200);
+
 -- ----------------------------------------------------------------------------
 -- DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
 --    1) Créez votre compte dans Authentication > Users > Add user.

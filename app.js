@@ -311,17 +311,35 @@ const chargerParcours = () => chargerFrise({
   ]
 });
 
-const chargerProgramme = () => chargerFrise({
-  table: 'programme',
-  zone: $('#liste-programme'),
-  tris: ['ordre', 'heure'],
-  vide: 'Le programme sera dévoilé bientôt.',
-  contenu: (a) => [
-    el('span', { class: 'frise__repere' }, a.heure.slice(0, 5)),
-    el('h3', {}, a.titre),
-    a.description ? el('p', {}, a.description) : null
-  ]
-});
+/** Tri commun : par date puis par heure (les éléments sans date en premier). */
+const parDateEtHeure = (x, y) =>
+  `${x.jour || ''} ${x.heure || ''}`.localeCompare(`${y.jour || ''} ${y.heure || ''}`);
+
+const libelleJour = (jour) =>
+  formatJour.format(new Date(`${jour}T12:00:00Z`)).replace(/ 1 /, ' 1er ');
+
+/** Programme : une frise par journée. */
+async function chargerProgramme() {
+  const zone = $('#liste-programme');
+  try {
+    const lignes = await requete(db.from('programme').select('*').eq('publie', true));
+    if (!lignes.length) return afficherEtat(zone, 'Le programme sera dévoilé bientôt.');
+    lignes.sort(parDateEtHeure);
+
+    const jours = [...new Set(lignes.map((l) => l.jour || ''))];
+    zone.replaceChildren(...jours.map((jour) => el('div', { class: 'programme__jour' },
+      jour ? el('h3', {}, libelleJour(jour)) : null,
+      el('ol', { class: 'frise' }, ...lignes.filter((l) => (l.jour || '') === jour).map((a) =>
+        reveler(el('li', {},
+          el('span', { class: 'frise__repere' }, a.heure.slice(0, 5)),
+          el('h4', {}, a.titre),
+          a.lieu ? el('span', { class: 'etiquette' }, a.lieu) : null,
+          a.description ? el('p', {}, a.description) : null)))))));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, 'Cette rubrique n’a pas pu être chargée. Actualisez la page.', 'erreur');
+  }
+}
 
 const chargerAmbitions = async () => {
   const zone = $('#liste-ambitions');
@@ -746,13 +764,16 @@ const EDITEURS = {
     recharger: () => chargerAmbitions()
   },
   programme: {
+    triParDate: true,
     champs: [
+      { nom: 'jour', libelle: 'Date', type: 'date', requis: true },
       { nom: 'heure', libelle: 'Heure', type: 'time', requis: true },
       { nom: 'titre', libelle: 'Titre', max: 120, requis: true },
+      { nom: 'lieu', libelle: 'Lieu', max: 200 },
       { nom: 'description', libelle: 'Description', type: 'textarea', max: 1000 }
     ],
-    resume: (l) => `${l.heure.slice(0, 5)} : ${l.titre}`,
-    detail: (l) => l.description,
+    resume: (l) => `${l.jour ? l.jour.split('-').reverse().join('/') + ' à ' : ''}${l.heure.slice(0, 5)} : ${l.titre}`,
+    detail: (l) => [l.lieu, l.description].filter(Boolean).join('\n'),
     recharger: () => chargerProgramme()
   },
   parcours: {
@@ -890,6 +911,7 @@ async function listerEditeur(table) {
   try {
     const q = db.from(table).select('*').order('ordre');
     const lignes = await requete(q.order(table === 'programme' ? 'heure' : 'created_at'));
+    if (triParDate) lignes.sort(parDateEtHeure);
     etatEditeur[table].lignes = lignes;
     if (!lignes.length) return afficherEtat(zone, 'Rien pour l’instant. Remplissez le formulaire ci-dessus.');
 
