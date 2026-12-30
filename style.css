@@ -150,8 +150,17 @@ a { color: var(--lien); }
 .infos div { background: var(--blanc); border-radius: var(--rayon); padding: 18px 20px; box-shadow: var(--ombre); }
 .infos dt { font-size: .9rem; color: var(--doux); }
 .infos dd { margin: 4px 0 0; font: 800 1.25rem/1.25 var(--titre); color: var(--nuit); overflow-wrap: anywhere; }
-#evenement h3 { margin-top: 40px; }
+#evenement > .conteneur > h3 { margin-top: 40px; }
 
+.evenements { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.evenements > .etat { grid-column: 1 / -1; }
+.evenement { border-top: 4px solid var(--or); }
+.evenement h3 { margin: 0 0 4px; color: var(--nuit); overflow-wrap: anywhere; }
+.evenement__invites { color: var(--doux); }
+.evenement dl { display: grid; gap: 10px; margin: 0 0 4px; }
+.evenement dt { font-size: .85rem; color: var(--doux); }
+.evenement dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.evenement .btn { margin-top: 12px; }
 .galerie { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .galerie figure { margin: 0; background: var(--blanc); border-radius: 14px; overflow: hidden; box-shadow: var(--ombre); }
 .galerie img { width: 100%; aspect-ratio: 1; object-fit: cover; }

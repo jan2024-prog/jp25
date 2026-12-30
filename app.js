@@ -21,7 +21,7 @@ const CONFIG = {
   BUCKET_VOEUX: 'voeux', // bucket privé des photos jointes aux vœux
   // Date de repli, utilisée tant qu'aucune date n'est enregistrée dans l'admin.
   // Anniversaire : 1er janvier 2027 à minuit (format AAAA-MM-JJTHH:MM:SS+01:00).
-  DATE_REPLI: '2027-01-01T00:00:00+01:00',
+  DATE_REPLI: '2027-01-01T00:00:00+02:00',
   // Fréquence d'actualisation du statut du direct (en millisecondes).
   ACTUALISATION_MS: 45000,
   // Photos livrées avec le site (dossier « images »). Pour chaque rôle, elles
@@ -83,10 +83,11 @@ function urlSure(texte) {
   }
 }
 
-const formatDateLongue = new Intl.DateTimeFormat('fr-FR', {
-  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
-  hour: '2-digit', minute: '2-digit', timeZoneName: 'short'
+// Jour d'un événement (« vendredi 1 janvier 2027 »), sans décalage horaire.
+const formatJour = new Intl.DateTimeFormat('fr-FR', {
+  weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
 });
+const FUSEAU_FETE = '+02:00'; // heure de Butembo
 const formatDateCourte = new Intl.DateTimeFormat('fr-FR', {
   day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit'
 });
@@ -220,20 +221,9 @@ async function chargerConfig() {
   if (!config) return;
   validationVoeux = config.moderation_active;
 
-  const date = config.date_evenement ? new Date(config.date_evenement) : null;
-  dateCible = date || new Date(CONFIG.DATE_REPLI);
-  majDecompte();
-
-  $('#info-date').textContent = date ? formatDateLongue.format(date) : 'À confirmer';
-  $('#info-lieu').textContent = config.lieu || 'À confirmer';
-  $('#info-dress').textContent = config.dress_code || 'À confirmer';
   // Textes personnalisables depuis l'admin (sinon ceux de index.html restent).
   if (config.texte_accueil) $('#texte-accueil').textContent = config.texte_accueil;
   if (config.texte_amis) $('#texte-amis').textContent = config.texte_amis;
-
-  const maps = urlSure(config.lien_maps);
-  $('#info-maps').hidden = !maps;
-  if (maps) $('#info-maps').href = maps.href;
 
   afficherDirect(config);
 }
@@ -349,8 +339,45 @@ const chargerAmbitions = async () => {
   }
 };
 
+/** Les événements : plusieurs fêtes possibles, gérées depuis l'admin. */
+async function chargerEvenements() {
+  const zone = $('#liste-evenements');
+  const vide = 'Les informations pratiques arrivent bientôt.';
+  try {
+    const liste = await requete(db.from('evenements').select('*')
+      .eq('publie', true).order('jour').order('heure').order('ordre'));
+    if (!liste.length) return afficherEtat(zone, vide);
+
+    // Le compte à rebours vise la prochaine fête dont l'heure est connue.
+    const dates = liste.filter((e) => e.heure)
+      .map((e) => new Date(`${e.jour}T${e.heure}${FUSEAU_FETE}`));
+    if (dates.length) {
+      dateCible = dates.find((d) => d.getTime() > Date.now()) || dates[dates.length - 1];
+      majDecompte();
+    }
+
+    zone.replaceChildren(...liste.map((e) => {
+      const maps = urlSure(e.lien_maps);
+      const ligne = (terme, texte) => el('div', {}, el('dt', {}, terme), el('dd', {}, texte));
+      return reveler(el('article', { class: 'carte evenement' },
+        el('h3', {}, e.titre),
+        e.invites ? el('p', { class: 'evenement__invites' }, e.invites) : null,
+        el('dl', {},
+          ligne('Date', formatJour.format(new Date(`${e.jour}T12:00:00Z`)).replace(/ 1 /, ' 1er ')),
+          ligne('Heure', e.heure ? e.heure.slice(0, 5).replace(':', ' h ') : 'À confirmer'),
+          ligne('Lieu', e.lieu || 'À confirmer'),
+          e.dress_code ? ligne('Tenue', e.dress_code) : null),
+        maps ? el('a', { class: 'btn btn--plein btn--petit', href: maps.href, target: '_blank',
+          rel: 'noopener noreferrer' }, 'Ouvrir dans Google Maps') : null));
+    }));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, vide);
+  }
+}
+
 async function chargerContenuPublic() {
-  const zones = ['#liste-parcours', '#liste-ambitions', '#galerie', '#liste-voeux', '#liste-programme'];
+  const zones = ['#liste-evenements', '#liste-parcours', '#liste-ambitions', '#galerie', '#liste-voeux', '#liste-programme'];
 
   if (!db) {
     // Clés absentes (ou CDN bloqué) : on l'explique au lieu de laisser la page vide.
@@ -370,6 +397,7 @@ async function chargerContenuPublic() {
     }),
     chargerParcours(),
     chargerAmbitions(),
+    chargerEvenements(),
     chargerPhotos(),
     chargerVoeux(),
     chargerProgramme()
@@ -693,6 +721,21 @@ const bouton = (texte, auClic, style = 'btn--clair', attributs = {}) =>
 
 /* --- Programme et parcours : un seul code pour les deux tables ----------- */
 const EDITEURS = {
+  evenements: {
+    triParDate: true, // l'ordre suit la date : pas de boutons Monter/Descendre
+    champs: [
+      { nom: 'titre', libelle: 'Nom de l’événement', max: 120, requis: true },
+      { nom: 'invites', libelle: 'Pour qui (invités)', max: 200 },
+      { nom: 'jour', libelle: 'Date', type: 'date', requis: true },
+      { nom: 'heure', libelle: 'Heure (facultatif)', type: 'time' },
+      { nom: 'lieu', libelle: 'Lieu', max: 200 },
+      { nom: 'dress_code', libelle: 'Tenue (dress code)', max: 300 },
+      { nom: 'lien_maps', libelle: 'Lien Google Maps (https://…)', type: 'url' }
+    ],
+    resume: (l) => `${l.jour.split('-').reverse().join('/')} : ${l.titre}`,
+    detail: (l) => [l.invites, l.heure?.slice(0, 5), l.lieu, l.dress_code].filter(Boolean).join('\n'),
+    recharger: () => chargerEvenements()
+  },
   ambitions: {
     champs: [
       { nom: 'titre', libelle: 'Ambition', max: 120, requis: true },
@@ -728,7 +771,7 @@ const EDITEURS = {
   }
 };
 
-const etatEditeur = { ambitions: { lignes: [], id: null }, programme: { lignes: [], id: null }, parcours: { lignes: [], id: null } };
+const etatEditeur = { evenements: { lignes: [], id: null }, ambitions: { lignes: [], id: null }, programme: { lignes: [], id: null }, parcours: { lignes: [], id: null } };
 
 function construireFormulaire(table) {
   const form = $(`#form-${table}`);
@@ -843,7 +886,7 @@ function deplacer(table, index, sens) {
 
 async function listerEditeur(table) {
   const zone = $(`#admin-${table}`);
-  const { resume, detail } = EDITEURS[table];
+  const { resume, detail, triParDate } = EDITEURS[table];
   try {
     const q = db.from(table).select('*').order('ordre');
     const lignes = await requete(q.order(table === 'programme' ? 'heure' : 'created_at'));
@@ -855,8 +898,8 @@ async function listerEditeur(table) {
       detail(l) ? el('p', {}, detail(l)) : null,
       l.photo_chemin ? el('img', { src: urlPublique(l.photo_chemin), alt: '', loading: 'lazy' }) : null,
       el('div', { class: 'actions' },
-        bouton('Monter', () => deplacer(table, i, -1), 'btn--clair', { disabled: i === 0 }),
-        bouton('Descendre', () => deplacer(table, i, 1), 'btn--clair', { disabled: i === lignes.length - 1 }),
+        triParDate ? null : bouton('Monter', () => deplacer(table, i, -1), 'btn--clair', { disabled: i === 0 }),
+        triParDate ? null : bouton('Descendre', () => deplacer(table, i, 1), 'btn--clair', { disabled: i === lignes.length - 1 }),
         bouton('Modifier', () => modifier(table, l)),
         bouton('Supprimer', () => {
           if (!confirm(`Supprimer définitivement « ${resume(l)} » ?`)) return;
@@ -1091,14 +1134,7 @@ async function listerPhotos() {
 
 /* --- Événement et direct ------------------------------------------------- */
 
-/** Convertit une date ISO au format attendu par <input type="datetime-local">. */
-function versChampDate(iso) {
-  if (!iso) return '';
-  const date = new Date(iso);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-
-const CHAMPS_TEXTE_CONFIG = ['lieu', 'dress_code', 'lien_maps', 'url_direct', 'message_attente',
+const CHAMPS_TEXTE_CONFIG = ['url_direct', 'message_attente',
   'texte_accueil', 'texte_amis'];
 
 async function remplirConfig() {
@@ -1110,7 +1146,6 @@ async function remplirConfig() {
   try {
     const c = await requete(db.from('config_event').select('*').eq('id', 1).single());
     CHAMPS_TEXTE_CONFIG.forEach((nom) => { form.elements[nom].value = c[nom] || ''; });
-    form.elements.date_evenement.value = versChampDate(c.date_evenement);
     form.elements.statut_direct.value = c.statut_direct;
     form.elements.moderation_active.checked = c.moderation_active;
     envoi.disabled = false;
@@ -1126,15 +1161,13 @@ function initFormulaireConfig() {
     e.preventDefault();
     const champs = form.elements;
     const valeurs = {
-      date_evenement: champs.date_evenement.value
-        ? new Date(champs.date_evenement.value).toISOString() : null,
       statut_direct: champs.statut_direct.value,
       moderation_active: champs.moderation_active.checked,
       updated_at: new Date().toISOString()
     };
     CHAMPS_TEXTE_CONFIG.forEach((nom) => { valeurs[nom] = champs[nom].value.trim() || null; });
     action(() => ecrire(db.from('config_event').update(valeurs).eq('id', 1).select()),
-      'Événement et direct enregistrés.');
+      'Direct et textes enregistrés.');
   });
 }
 
@@ -1186,6 +1219,7 @@ async function listerVoeuxAdmin() {
 /* --- Connexion ----------------------------------------------------------- */
 const CHARGEURS_ONGLETS = {
   photos: listerPhotos,
+  evenements: () => listerEditeur('evenements'),
   ambitions: () => listerEditeur('ambitions'),
   programme: () => listerEditeur('programme'),
   parcours: () => listerEditeur('parcours'),
@@ -1238,6 +1272,7 @@ async function majSession(session) {
 }
 
 function initAdmin() {
+  construireFormulaire('evenements');
   construireFormulaire('ambitions');
   construireFormulaire('programme');
   construireFormulaire('parcours');
@@ -1302,7 +1337,7 @@ function demarrer() {
   majDecompte();
   setInterval(majDecompte, 1000);
 
-  ['#liste-parcours', '#liste-ambitions', '#galerie', '#amis', '#liste-voeux', '#liste-programme', '#zone-direct']
+  ['#liste-evenements', '#liste-parcours', '#liste-ambitions', '#galerie', '#amis', '#liste-voeux', '#liste-programme', '#zone-direct']
     .forEach((z) => afficherEtat($(z), 'Chargement...', 'chargement'));
   chargerContenuPublic();
 

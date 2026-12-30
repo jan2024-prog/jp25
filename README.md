@@ -103,14 +103,14 @@ Puis ouvrez `http://localhost:8000`.
 
 Ouvrez `.../#admin`, connectez-vous, puis :
 
-1. **Événement et direct** : date, lieu, dress code, lien Maps.
+1. **Événements** : une fiche par fête (date, heure, lieu, tenue, lien Maps). **Direct et textes** : la vidéo et les textes de présentation.
 2. **Photos** : envoyez votre portrait avec le rôle **Avatar**, vos photos de présentation avec le rôle **Page d'accueil**, puis **Mes amis** et la **Galerie**. Vous pouvez envoyer plusieurs images à la fois et modifier ensuite la rubrique et le texte de chacune. Dès qu'une rubrique contient une photo envoyée depuis l'admin, elle remplace les photos du dossier `images` pour cette rubrique.
 Pour le parcours, vous pouvez aussi **importer un fichier Word (.docx)**. Chaque étape commence par une ligne avec l'année (« 2020 : Titre » ou « 2022 - 2024 : Titre »), suivie du récit. Un aperçu s'affiche avant l'enregistrement, et l'import ajoute les étapes sans effacer les anciennes.
 
 3. **Parcours** et **Programme** : ajoutez les étapes et les activités, ordonnez-les avec Monter et Descendre.
 **Ambitions** : ajoutez-les dans l'onglet du même nom. **Arrière-plan** : envoyez une photo avec le rôle **Arrière-plan de l'accueil**.
 
-**Photos des vœux** : les invités peuvent joindre une photo. Elle est rangée dans un bucket privé et s'affiche avec le vœu. La case « Valider les vœux » (Événement et direct) permet de les approuver avant publication.
+**Photos des vœux** : les invités peuvent joindre une photo. Elle est rangée dans un bucket privé et s'affiche avec le vœu. La case « Valider les vœux » (Direct et textes) permet de les approuver avant publication.
 
 **Réactions et commentaires** : les visiteurs réagissent et commentent chaque vœu ; vous pouvez supprimer un commentaire dans l'onglet **Vœux**. Sur un projet déjà installé, exécutez une fois `supabase/mise-a-jour.sql`.
 
@@ -118,7 +118,7 @@ Pour le parcours, vous pouvez aussi **importer un fichier Word (.docx)**. Chaque
 
 ### Le jour J
 
-Dans **Événement et direct**, collez l'adresse de la vidéo et passez le statut sur **En direct**. Les visiteurs déjà sur la page le voient en moins d'une minute. Après la fête, passez sur **Rediffusion**.
+Dans **Direct et textes**, collez l'adresse de la vidéo et passez le statut sur **En direct**. Les visiteurs déjà sur la page le voient en moins d'une minute. Après la fête, passez sur **Rediffusion**.
 
 - YouTube : la vidéo est intégrée à la page.
 - Facebook : intégrée si la vidéo est publique ; le bouton reste disponible.

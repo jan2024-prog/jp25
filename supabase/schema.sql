@@ -471,6 +471,36 @@ grant execute on function public.reagir(uuid, text, uuid) to anon, authenticated
 alter table public.parcours add column if not exists photo_chemin text;
 
 -- ----------------------------------------------------------------------------
+-- 11. ÉVÉNEMENTS
+-- ----------------------------------------------------------------------------
+create table if not exists public.evenements (
+  id         uuid primary key default gen_random_uuid(),
+  titre      text not null check (char_length(titre) between 1 and 120),
+  invites    text check (char_length(invites) <= 200),
+  jour       date not null,
+  heure      time,
+  lieu       text check (char_length(lieu) <= 200),
+  dress_code text check (char_length(dress_code) <= 300),
+  lien_maps  text check (lien_maps is null or lien_maps ~* '^https://'),
+  ordre      integer not null default 0,
+  publie     boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+revoke all on public.evenements from anon, authenticated;
+grant select on public.evenements to anon, authenticated;
+grant insert, update, delete on public.evenements to authenticated;
+alter table public.evenements enable row level security;
+
+drop policy if exists "evenements lecture publique" on public.evenements;
+create policy "evenements lecture publique" on public.evenements
+  for select to anon, authenticated using (publie);
+
+drop policy if exists "evenements gestion admin" on public.evenements;
+create policy "evenements gestion admin" on public.evenements
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- ----------------------------------------------------------------------------
 -- DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
 --    1) Créez votre compte dans Authentication > Users > Add user.
 --    2) Remplacez l'e-mail ci-dessous, retirez les « -- » et exécutez.
