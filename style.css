@@ -142,6 +142,7 @@ a { color: var(--lien); }
 .frise__repere { display: block; font: 800 1.25rem var(--titre); color: var(--accent); }
 .frise h3 { margin: 2px 0 6px; }
 .frise p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.frise__photo { width: 100%; max-width: 360px; max-height: 320px; object-fit: cover; margin-top: 12px; border-radius: var(--rayon); box-shadow: var(--ombre); cursor: zoom-in; }
 .etiquette { display: inline-block; margin-bottom: 8px; padding: 2px 10px; border-radius: 999px; background: var(--teinte); color: var(--lien); font-size: .85rem; font-weight: 700; }
 .etiquette--carriere { background: var(--nuit); color: var(--or); }
 

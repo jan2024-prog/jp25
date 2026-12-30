@@ -467,6 +467,9 @@ end;
 $$;
 grant execute on function public.reagir(uuid, text, uuid) to anon, authenticated;
 
+-- Photo facultative sur chaque étape du parcours.
+alter table public.parcours add column if not exists photo_chemin text;
+
 -- ----------------------------------------------------------------------------
 -- DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
 --    1) Créez votre compte dans Authentication > Users > Add user.

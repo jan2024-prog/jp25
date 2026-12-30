@@ -314,7 +314,10 @@ const chargerParcours = () => chargerFrise({
     el('span', {
       class: p.type_etape.startsWith('Carrière') ? 'etiquette etiquette--carriere' : 'etiquette'
     }, p.type_etape),
-    p.recit ? el('p', {}, p.recit) : null
+    p.recit ? el('p', {}, p.recit) : null,
+    p.photo_chemin
+      ? el('img', { class: 'frise__photo', src: urlPublique(p.photo_chemin), alt: p.titre, loading: 'lazy' })
+      : null
   ]
 });
 
@@ -710,7 +713,9 @@ const EDITEURS = {
     recharger: () => chargerProgramme()
   },
   parcours: {
+    photo: true, // chaque étape peut avoir une photo
     champs: [
+
       { nom: 'periode', libelle: 'Période ou année', max: 60, requis: true },
       { nom: 'titre', libelle: 'Titre', max: 120, requis: true },
       { nom: 'recit', libelle: 'Récit', type: 'textarea', max: 3000 },
@@ -737,6 +742,14 @@ function construireFormulaire(table) {
     return [el('label', { for: id }, c.libelle), champ];
   });
 
+  if (EDITEURS[table].photo) {
+    champs.push(
+      el('label', { for: `${table}-photo` }, 'Photo (facultatif)'),
+      el('input', { id: `${table}-photo`, name: 'photo', type: 'file', accept: 'image/jpeg,image/png,image/webp' }),
+      el('label', { class: 'case', hidden: true, 'data-retirer': true },
+        el('input', { type: 'checkbox', name: 'retirer_photo' }), 'Retirer la photo actuelle'));
+  }
+
   form.append(
     ...champs,
     el('label', { class: 'case' }, el('input', { type: 'checkbox', name: 'publie', checked: true }), 'Visible sur le site'),
@@ -756,10 +769,32 @@ function construireFormulaire(table) {
 
     const envoi = $('button[type="submit"]', form);
     envoi.disabled = true;
+    const fichier = form.elements.photo?.files[0];
+    const ancienne = lignes.find((l) => l.id === id)?.photo_chemin;
+
     action(async () => {
-      await ecrire(id
-        ? db.from(table).update(valeurs).eq('id', id).select()
-        : db.from(table).insert(valeurs).select());
+      let nouveau = null;
+      if (fichier) {
+        const image = await reduireImage(fichier);
+        const extension = image.type.split('/')[1].replace('jpeg', 'jpg');
+        nouveau = `${table}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
+        await requete(db.storage.from(CONFIG.BUCKET).upload(nouveau, image, { contentType: image.type }));
+        valeurs.photo_chemin = nouveau;
+      } else if (form.elements.retirer_photo?.checked) {
+        valeurs.photo_chemin = null;
+      }
+      try {
+        await ecrire(id
+          ? db.from(table).update(valeurs).eq('id', id).select()
+          : db.from(table).insert(valeurs).select());
+      } catch (erreur) {
+        if (nouveau) await db.storage.from(CONFIG.BUCKET).remove([nouveau]);
+        throw erreur;
+      }
+      // L'ancien fichier n'est plus utilisé : on le supprime.
+      if (ancienne && valeurs.photo_chemin !== undefined) {
+        await db.storage.from(CONFIG.BUCKET).remove([ancienne]);
+      }
       reinitialiser(table);
       await listerEditeur(table);
     }, id ? 'Modification enregistrée.' : 'Élément ajouté.').finally(() => { envoi.disabled = false; });
@@ -772,6 +807,8 @@ function reinitialiser(table) {
   form.reset();
   $('button[type="submit"]', form).textContent = 'Ajouter';
   $('[data-annuler]', form).hidden = true;
+  const retirer = $('[data-retirer]', form);
+  if (retirer) retirer.hidden = true;
 }
 
 function modifier(table, ligne) {
@@ -782,6 +819,12 @@ function modifier(table, ligne) {
     form.elements[c.nom].value = c.type === 'time' ? valeur.slice(0, 5) : valeur;
   });
   form.elements.publie.checked = ligne.publie;
+  const retirer = $('[data-retirer]', form);
+  if (retirer) {
+    form.elements.photo.value = '';
+    form.elements.retirer_photo.checked = false;
+    retirer.hidden = !ligne.photo_chemin;
+  }
   $('button[type="submit"]', form).textContent = 'Enregistrer les modifications';
   $('[data-annuler]', form).hidden = false;
   form.scrollIntoView({ block: 'start' });
@@ -810,6 +853,7 @@ async function listerEditeur(table) {
     zone.replaceChildren(...lignes.map((l, i) => el('article', { class: 'carte element' },
       el('h4', {}, resume(l) + (l.publie ? '' : ' (masqué)')),
       detail(l) ? el('p', {}, detail(l)) : null,
+      l.photo_chemin ? el('img', { src: urlPublique(l.photo_chemin), alt: '', loading: 'lazy' }) : null,
       el('div', { class: 'actions' },
         bouton('Monter', () => deplacer(table, i, -1), 'btn--clair', { disabled: i === 0 }),
         bouton('Descendre', () => deplacer(table, i, 1), 'btn--clair', { disabled: i === lignes.length - 1 }),
@@ -818,6 +862,7 @@ async function listerEditeur(table) {
           if (!confirm(`Supprimer définitivement « ${resume(l)} » ?`)) return;
           action(async () => {
             await ecrire(db.from(table).delete().eq('id', l.id).select());
+            if (l.photo_chemin) await db.storage.from(CONFIG.BUCKET).remove([l.photo_chemin]);
             if (etatEditeur[table].id === l.id) reinitialiser(table);
             await listerEditeur(table);
           }, 'Élément supprimé.');
@@ -1237,7 +1282,7 @@ function initAdmin() {
 function initVisionneuse() {
   const boite = $('#visionneuse');
   document.addEventListener('click', (e) => {
-    const image = e.target.closest('main .galerie img, .photos-accueil img, .voeu__photo');
+    const image = e.target.closest('main .galerie img, .photos-accueil img, .voeu__photo, .frise__photo');
     if (!image || !boite.showModal) return;
     $('img', boite).src = image.src;
     $('img', boite).alt = image.alt;
