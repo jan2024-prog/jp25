@@ -802,6 +802,99 @@ function afficherDirect(config) {
   );
 }
 
+/* --- Chat en direct ------------------------------------------------------ */
+const INTERVALLE_CHAT = 4000; // millisecondes entre deux vérifications
+let signatureChat = null;
+
+const derniersMessages = () => requete(db.from('messages_direct')
+  .select('*').order('created_at', { ascending: false }).limit(100));
+
+/** Affiche les messages ; le chat reste masqué si la table n'existe pas encore. */
+async function chargerChat() {
+  if (!db) return;
+  try {
+    const messages = (await derniersMessages()).reverse(); // le plus récent en bas
+    $('#chat').hidden = false;
+    const signature = messages.map((m) => m.id).join();
+    if (signature === signatureChat) return;
+    signatureChat = signature;
+
+    const liste = $('#chat-messages');
+    // On ne fait défiler que si la personne lisait déjà la fin de la conversation.
+    const enBas = liste.scrollHeight - liste.scrollTop - liste.clientHeight < 60;
+    liste.replaceChildren(...(messages.length
+      ? messages.map((m) => el('li', {}, el('strong', {}, m.nom), ` ${m.texte}`))
+      : [el('li', { class: 'chat__vide' }, 'Aucun message pour l’instant. Dites bonjour !')]));
+    if (enBas) liste.scrollTop = liste.scrollHeight;
+  } catch (erreur) {
+    console.error(erreur);
+  }
+}
+
+function initChat() {
+  const form = $('#form-chat');
+  const envoi = $('button[type="submit"]', form);
+  const statut = $('#chat-statut');
+  let dernierEnvoi = 0;
+  form.nom.value = lireLocal('jp25-nom') || '';
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const message = { nom: form.nom.value.trim(), texte: form.texte.value.trim() };
+    if (!message.nom || !message.texte) return;
+    if (Date.now() - dernierEnvoi < 3000) {
+      return afficherStatut(statut, 'Patientez quelques secondes.', true);
+    }
+    envoi.disabled = true;
+    afficherStatut(statut, '');
+    try {
+      await requete(db.from('messages_direct').insert(message));
+      dernierEnvoi = Date.now();
+      form.texte.value = '';
+      ecrireLocal('jp25-nom', message.nom);
+      await chargerChat();
+      const liste = $('#chat-messages');
+      liste.scrollTop = liste.scrollHeight;
+    } catch (erreur) {
+      console.error(erreur);
+      afficherStatut(statut, 'Le message n’est pas parti. Réessayez.', true);
+    } finally {
+      envoi.disabled = false;
+    }
+  });
+
+  chargerChat();
+
+  // Nouveaux messages : on interroge la base seulement quand le chat est à l'écran.
+  let visible = false;
+  new IntersectionObserver(([entree]) => {
+    visible = entree.isIntersecting;
+    if (visible) chargerChat();
+  }).observe($('#en-direct'));
+  setInterval(() => { if (visible && !document.hidden) chargerChat(); }, INTERVALLE_CHAT);
+}
+
+async function listerChatAdmin() {
+  const zone = $('#admin-chat');
+  try {
+    const messages = await derniersMessages();
+    if (!messages.length) return afficherEtat(zone, 'Aucun message dans le chat.');
+    zone.replaceChildren(
+      bouton('Actualiser', () => listerChatAdmin()),
+      ...messages.map((m) => el('article', { class: 'carte element' },
+        el('p', {}, `${m.nom} : ${m.texte}`),
+        el('div', { class: 'actions' },
+          bouton('Supprimer', () => action(async () => {
+            await ecrire(db.from('messages_direct').delete().eq('id', m.id).select());
+            await listerChatAdmin();
+            await chargerChat();
+          }, 'Message supprimé.'), 'btn--danger')))));
+  } catch (erreur) {
+    console.error(erreur);
+    afficherEtat(zone, `Chargement impossible : ${erreur.message}`, 'erreur');
+  }
+}
+
 /* ---------------------------------------------------------------------------
    8. ADMINISTRATION
    Chaque écriture est revérifiée par Supabase (RLS). Quand une règle bloque une
@@ -1340,7 +1433,7 @@ const CHARGEURS_ONGLETS = {
   ambitions: () => listerEditeur('ambitions'),
   programme: () => listerEditeur('programme'),
   parcours: () => listerEditeur('parcours'),
-  config: remplirConfig,
+  config: () => Promise.all([remplirConfig(), listerChatAdmin()]),
   voeux: listerVoeuxAdmin
 };
 let ongletActif = 'photos';
@@ -1448,6 +1541,7 @@ function demarrer() {
   initNavigation();
   initPartage();
   initFormulaireVoeu();
+  initChat();
   initAdmin();
   lancerConfettis();
 

@@ -541,6 +541,56 @@ create policy "photo voeu lecture" on storage.objects
 notify pgrst, 'reload schema';
 
 -- ----------------------------------------------------------------------------
+-- 13. CHAT EN DIRECT
+-- ----------------------------------------------------------------------------
+create table if not exists public.messages_direct (
+  id         uuid primary key default gen_random_uuid(),
+  nom        text not null check (char_length(btrim(nom)) between 1 and 60),
+  texte      text not null check (char_length(btrim(texte)) between 1 and 300),
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_messages_direct_date on public.messages_direct (created_at desc);
+
+-- La base fixe la date et limite les envois (anti-spam : 60 messages par minute).
+create or replace function public.preparer_message_direct()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (select count(*) from public.messages_direct
+      where created_at > now() - interval '1 minute') >= 60 then
+    raise exception 'Trop de messages en même temps. Réessayez dans une minute.';
+  end if;
+  new.id         := gen_random_uuid();
+  new.created_at := now();
+  return new;
+end;
+$$;
+drop trigger if exists trg_preparer_message_direct on public.messages_direct;
+create trigger trg_preparer_message_direct
+  before insert on public.messages_direct
+  for each row execute function public.preparer_message_direct();
+
+revoke all on public.messages_direct from anon, authenticated;
+grant select, insert on public.messages_direct to anon, authenticated;
+grant delete on public.messages_direct to authenticated;
+alter table public.messages_direct enable row level security;
+
+drop policy if exists "chat lecture" on public.messages_direct;
+create policy "chat lecture" on public.messages_direct
+  for select to anon, authenticated using (true);
+drop policy if exists "chat envoi" on public.messages_direct;
+create policy "chat envoi" on public.messages_direct
+  for insert to anon, authenticated with check (true);
+drop policy if exists "chat suppression admin" on public.messages_direct;
+create policy "chat suppression admin" on public.messages_direct
+  for delete to authenticated using (public.is_admin());
+
+notify pgrst, 'reload schema';
+
+-- ----------------------------------------------------------------------------
 -- DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
 --    1) Créez votre compte dans Authentication > Users > Add user.
 --    2) Remplacez l'e-mail ci-dessous, retirez les « -- » et exécutez.
