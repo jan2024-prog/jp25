@@ -617,6 +617,13 @@ create policy "photo voeu lecture" on storage.objects
 notify pgrst, 'reload schema';
 
 -- ----------------------------------------------------------------------------
+-- 15. RÉPONDRE À UN MESSAGE DU CHAT
+-- ----------------------------------------------------------------------------
+alter table public.messages_direct
+  add column if not exists reponse_a uuid references public.messages_direct (id) on delete set null;
+notify pgrst, 'reload schema';
+
+-- ----------------------------------------------------------------------------
 -- DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
 --    1) Créez votre compte dans Authentication > Users > Add user.
 --    2) Remplacez l'e-mail ci-dessous, retirez les « -- » et exécutez.

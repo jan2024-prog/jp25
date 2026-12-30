@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Figtree:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
   <a class="evitement" href="#contenu">Aller au contenu</a>
@@ -234,6 +234,10 @@
           <form id="form-chat" class="formulaire">
             <label for="chat-nom">Votre nom</label>
             <input id="chat-nom" name="nom" type="text" maxlength="60" required autocomplete="nickname">
+            <div id="chat-reponse" class="chat__reponse" hidden>
+              <span id="chat-reponse-texte" role="status"></span>
+              <button id="chat-annuler-reponse" type="button" class="btn btn--clair btn--petit">Annuler</button>
+            </div>
             <label for="chat-texte">Votre message</label>
             <input id="chat-texte" name="texte" type="text" maxlength="300" autocomplete="off">
             <div id="chat-vocal">
@@ -399,6 +403,6 @@
 
   <!-- Bibliothèque officielle Supabase (version 2), puis notre code -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=14"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

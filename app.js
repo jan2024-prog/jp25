@@ -809,6 +809,29 @@ const INTERVALLE_CHAT = 4000; // millisecondes entre deux vérifications
 const derniersMessages = () => requete(db.from('messages_direct')
   .select('*').order('created_at', { ascending: false }).limit(100));
 
+let reponseA = null; // message auquel on est en train de répondre
+const extrait = (texte) => (texte.length > 80 ? `${texte.slice(0, 80)}…` : texte);
+
+function choisirReponse(message) {
+  reponseA = message;
+  $('#chat-reponse').hidden = !message;
+  $('#chat-reponse-texte').textContent = message ? `Réponse à ${message.nom} : ${extrait(message.texte)}` : '';
+  if (message) $($('#chat-nom').value ? '#chat-texte' : '#chat-nom').focus();
+}
+
+/** Un message du chat, avec la citation de celui auquel il répond. */
+function ligneChat(m, parId, liens) {
+  const origine = parId.get(m.reponse_a);
+  return el('li', { 'data-id': m.id },
+    origine
+      ? el('div', { class: 'chat__citation', 'data-ref': origine.id }, `${origine.nom} : ${extrait(origine.texte)}`)
+      : null,
+    el('strong', {}, m.nom), ` ${m.texte}`,
+    lecteurVocal(liens[m.audio_chemin], m.nom),
+    el('button', { type: 'button', class: 'chat__repondre', 'aria-label': `Répondre à ${m.nom}`,
+      onclick: () => choisirReponse(m) }, 'Répondre'));
+}
+
 let chargementChat = null; // évite deux chargements en même temps
 
 function chargerChat() {
@@ -831,8 +854,11 @@ async function actualiserChat() {
     const enBas = liste.scrollHeight - liste.scrollTop - liste.clientHeight < 60;
     const gardes = new Set(messages.map((m) => m.id));
     [...liste.children].forEach((li) => { if (!gardes.has(li.dataset.id)) li.remove(); });
-    liste.append(...nouveaux.map((m) => el('li', { 'data-id': m.id },
-      el('strong', {}, m.nom), ` ${m.texte}`, lecteurVocal(liens[m.audio_chemin], m.nom))));
+    // Un message supprimé disparaît aussi des citations et de la réponse en cours.
+    $$('[data-ref]', liste).forEach((c) => { if (!gardes.has(c.dataset.ref)) c.remove(); });
+    if (reponseA && !gardes.has(reponseA.id)) choisirReponse(null);
+    const parId = new Map(messages.map((m) => [m.id, m]));
+    liste.append(...nouveaux.map((m) => ligneChat(m, parId, liens)));
     if (!messages.length) {
       liste.append(el('li', { class: 'chat__vide' }, 'Aucun message pour l’instant. Dites bonjour !'));
     }
@@ -868,7 +894,9 @@ function initChat() {
         message.audio_chemin = await envoyerVocal(son);
         message.texte ||= '🎤 Message vocal';
       }
+      if (reponseA) message.reponse_a = reponseA.id;
       await requete(db.from('messages_direct').insert(message));
+      choisirReponse(null);
       dernierEnvoi = Date.now();
       form.texte.value = '';
       vocal.vider();
@@ -886,6 +914,8 @@ function initChat() {
   });
 
   chargerChat();
+
+  $('#chat-annuler-reponse').addEventListener('click', () => choisirReponse(null));
 
   // Nouveaux messages : on interroge la base seulement quand le chat est à l'écran.
   let visible = false;
