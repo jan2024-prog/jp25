@@ -426,10 +426,10 @@ async function chargerContenuPublic() {
    6. VŒUX (livre d'or)
    ------------------------------------------------------------------------- */
 /** Le bucket des vœux est privé : on demande des liens temporaires (1 heure). */
-async function liensPhotosVoeux(voeux) {
+async function liensPhotosVoeux(voeux, duree = 3600) {
   const chemins = voeux.flatMap((v) => [v.photo_chemin, v.audio_chemin]).filter(Boolean);
   if (!chemins.length) return {};
-  const { data, error } = await db.storage.from(CONFIG.BUCKET_VOEUX).createSignedUrls(chemins, 3600);
+  const { data, error } = await db.storage.from(CONFIG.BUCKET_VOEUX).createSignedUrls(chemins, duree);
   if (error) { console.error(error); return {}; }
   return Object.fromEntries(data.filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl]));
 }
@@ -445,10 +445,17 @@ const DUREE_VOCAL = 60; // secondes
 const FORMATS_VOCAL = ['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'];
 const EXTENSIONS_VOCAL = { 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg' };
 
-function initVocal() {
-  const boutonMicro = $('#voeu-micro');
-  const etat = $('#voeu-micro-etat');
-  const ecoute = $('#voeu-ecoute');
+/** Range un vocal dans le bucket privé et renvoie son chemin. */
+async function envoyerVocal(son) {
+  const chemin = `public/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${EXTENSIONS_VOCAL[son.type]}`;
+  await requete(db.storage.from(CONFIG.BUCKET_VOEUX).upload(chemin, son, { contentType: son.type }));
+  return chemin;
+}
+
+function initVocal(prefixe) {
+  const boutonMicro = $(`#${prefixe}-micro`);
+  const etat = $(`#${prefixe}-micro-etat`);
+  const ecoute = $(`#${prefixe}-ecoute`);
   const lecteur = $('audio', ecoute);
   let enregistreur = null;
   let demande = false; // autorisation du micro en attente
@@ -462,7 +469,7 @@ function initVocal() {
     else lecteur.removeAttribute('src');
   };
 
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) $('#voeu-vocal').hidden = true;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) $(`#${prefixe}-vocal`).hidden = true;
 
   boutonMicro.addEventListener('click', async () => {
     if (enregistreur) return enregistreur.stop();
@@ -511,7 +518,7 @@ function initVocal() {
     etat.textContent = '';
     boutonMicro.textContent = 'Enregistrer ma voix';
   };
-  $('#voeu-effacer-son').addEventListener('click', vider);
+  $(`#${prefixe}-effacer-son`).addEventListener('click', vider);
 
   return { son: () => son, enCours: () => Boolean(enregistreur), vider };
 }
@@ -670,7 +677,7 @@ function initFormulaireVoeu() {
   const statut = $('#voeu-statut');
   let dernierEnvoi = 0;
   let photo = null; // fichier choisi par l'invité
-  const vocal = initVocal();
+  const vocal = initVocal('voeu');
 
   const apercu = $('#voeu-apercu');
   const choisirPhoto = (fichier) => {
@@ -722,12 +729,7 @@ function initFormulaireVoeu() {
           .upload(chemin, image, { contentType: 'image/jpeg' }));
         voeu.photo_chemin = chemin;
       }
-      if (son) {
-        const chemin = `public/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${EXTENSIONS_VOCAL[son.type]}`;
-        await requete(db.storage.from(CONFIG.BUCKET_VOEUX)
-          .upload(chemin, son, { contentType: son.type }));
-        voeu.audio_chemin = chemin;
-      }
+      if (son) voeu.audio_chemin = await envoyerVocal(son);
       await requete(db.from('voeux').insert(voeu));
       dernierEnvoi = Date.now();
       form.reset();
@@ -804,28 +806,37 @@ function afficherDirect(config) {
 
 /* --- Chat en direct ------------------------------------------------------ */
 const INTERVALLE_CHAT = 4000; // millisecondes entre deux vérifications
-let signatureChat = null;
-
 const derniersMessages = () => requete(db.from('messages_direct')
   .select('*').order('created_at', { ascending: false }).limit(100));
 
+let chargementChat = null; // évite deux chargements en même temps
+
+function chargerChat() {
+  if (!db) return Promise.resolve();
+  chargementChat ||= actualiserChat().finally(() => { chargementChat = null; });
+  return chargementChat;
+}
+
 /** Affiche les messages ; le chat reste masqué si la table n'existe pas encore. */
-async function chargerChat() {
-  if (!db) return;
+async function actualiserChat() {
   try {
     const messages = (await derniersMessages()).reverse(); // le plus récent en bas
     $('#chat').hidden = false;
-    const signature = messages.map((m) => m.id).join();
-    if (signature === signatureChat) return;
-    signatureChat = signature;
-
     const liste = $('#chat-messages');
-    // On ne fait défiler que si la personne lisait déjà la fin de la conversation.
+    const presents = new Set([...liste.children].map((li) => li.dataset.id));
+    const nouveaux = messages.filter((m) => !presents.has(m.id));
+    const liens = await liensPhotosVoeux(nouveaux, 6 * 3600);
+
+    // On ne redessine pas les messages déjà affichés : un vocal en cours d'écoute continue.
     const enBas = liste.scrollHeight - liste.scrollTop - liste.clientHeight < 60;
-    liste.replaceChildren(...(messages.length
-      ? messages.map((m) => el('li', {}, el('strong', {}, m.nom), ` ${m.texte}`))
-      : [el('li', { class: 'chat__vide' }, 'Aucun message pour l’instant. Dites bonjour !')]));
-    if (enBas) liste.scrollTop = liste.scrollHeight;
+    const gardes = new Set(messages.map((m) => m.id));
+    [...liste.children].forEach((li) => { if (!gardes.has(li.dataset.id)) li.remove(); });
+    liste.append(...nouveaux.map((m) => el('li', { 'data-id': m.id },
+      el('strong', {}, m.nom), ` ${m.texte}`, lecteurVocal(liens[m.audio_chemin], m.nom))));
+    if (!messages.length) {
+      liste.append(el('li', { class: 'chat__vide' }, 'Aucun message pour l’instant. Dites bonjour !'));
+    }
+    if (enBas && (nouveaux.length || !messages.length)) liste.scrollTop = liste.scrollHeight;
   } catch (erreur) {
     console.error(erreur);
   }
@@ -836,22 +847,33 @@ function initChat() {
   const envoi = $('button[type="submit"]', form);
   const statut = $('#chat-statut');
   let dernierEnvoi = 0;
+  const vocal = initVocal('chat');
   form.nom.value = lireLocal('jp25-nom') || '';
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const message = { nom: form.nom.value.trim(), texte: form.texte.value.trim() };
-    if (!message.nom || !message.texte) return;
+    if (vocal.enCours()) return afficherStatut(statut, 'Arrêtez d’abord l’enregistrement.', true);
+    const son = vocal.son();
+    if (!message.nom || (!message.texte && !son)) {
+      return afficherStatut(statut, 'Indiquez votre nom, puis un message écrit ou vocal.', true);
+    }
     if (Date.now() - dernierEnvoi < 3000) {
       return afficherStatut(statut, 'Patientez quelques secondes.', true);
     }
     envoi.disabled = true;
     afficherStatut(statut, '');
     try {
+      if (son) {
+        message.audio_chemin = await envoyerVocal(son);
+        message.texte ||= '🎤 Message vocal';
+      }
       await requete(db.from('messages_direct').insert(message));
       dernierEnvoi = Date.now();
       form.texte.value = '';
+      vocal.vider();
       ecrireLocal('jp25-nom', message.nom);
+      await chargementChat; // un chargement déjà parti n'a peut-être pas ce message
       await chargerChat();
       const liste = $('#chat-messages');
       liste.scrollTop = liste.scrollHeight;
@@ -878,14 +900,17 @@ async function listerChatAdmin() {
   const zone = $('#admin-chat');
   try {
     const messages = await derniersMessages();
+    const liens = await liensPhotosVoeux(messages);
     if (!messages.length) return afficherEtat(zone, 'Aucun message dans le chat.');
     zone.replaceChildren(
       bouton('Actualiser', () => listerChatAdmin()),
       ...messages.map((m) => el('article', { class: 'carte element' },
         el('p', {}, `${m.nom} : ${m.texte}`),
+        lecteurVocal(liens[m.audio_chemin], m.nom),
         el('div', { class: 'actions' },
           bouton('Supprimer', () => action(async () => {
             await ecrire(db.from('messages_direct').delete().eq('id', m.id).select());
+            if (m.audio_chemin) await requete(db.storage.from(CONFIG.BUCKET_VOEUX).remove([m.audio_chemin]));
             await listerChatAdmin();
             await chargerChat();
           }, 'Message supprimé.'), 'btn--danger')))));

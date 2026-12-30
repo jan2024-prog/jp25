@@ -591,6 +591,32 @@ create policy "chat suppression admin" on public.messages_direct
 notify pgrst, 'reload schema';
 
 -- ----------------------------------------------------------------------------
+-- 14. VOCAUX DANS LE CHAT
+-- ----------------------------------------------------------------------------
+alter table public.messages_direct add column if not exists audio_chemin text;
+alter table public.messages_direct drop constraint if exists messages_direct_audio_format;
+alter table public.messages_direct add constraint messages_direct_audio_format
+  check (audio_chemin is null or audio_chemin ~ '^public/[0-9a-z-]+\.(webm|m4a|ogg)$');
+
+-- Un vocal est écoutable s'il est rattaché à un vœu publié ou à un message du chat.
+drop policy if exists "photo voeu lecture" on storage.objects;
+create policy "photo voeu lecture" on storage.objects
+  for select to anon, authenticated
+  using (
+    bucket_id = 'voeux'
+    and (public.is_admin()
+      or exists (
+        select 1 from public.voeux v
+        where (v.photo_chemin = storage.objects.name or v.audio_chemin = storage.objects.name)
+          and v.approuve)
+      or exists (
+        select 1 from public.messages_direct m
+        where m.audio_chemin = storage.objects.name))
+  );
+
+notify pgrst, 'reload schema';
+
+-- ----------------------------------------------------------------------------
 -- DERNIÈRE ÉTAPE (manuelle) : vous déclarer administrateur
 --    1) Créez votre compte dans Authentication > Users > Add user.
 --    2) Remplacez l'e-mail ci-dessous, retirez les « -- » et exécutez.

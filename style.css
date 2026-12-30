@@ -145,8 +145,8 @@ a { color: var(--lien); }
 .frise__photo { width: 100%; max-width: 360px; max-height: 320px; object-fit: cover; margin-top: 12px; border-radius: var(--rayon); box-shadow: var(--ombre); cursor: zoom-in; }
 .programme__jour > h3 { margin: 8px 0 20px; color: var(--nuit); }
 .frise h4 { margin: 2px 0 6px; font-size: 1.2rem; overflow-wrap: anywhere; }
-.voeu__son, #voeu-ecoute audio { width: 100%; max-width: 100%; margin: 8px 0; }
-#voeu-micro[aria-pressed="true"] { background: #b42318; border-color: #b42318; color: #fff; }
+.voeu__son, #voeu-ecoute audio, #chat-ecoute audio { width: 100%; max-width: 100%; margin: 8px 0; }
+.micro[aria-pressed="true"] { background: #b42318; border-color: #b42318; color: #fff; }
 .chat { margin-top: 24px; max-width: 640px; margin-inline: auto; color: var(--nuit); text-align: left; }
 .chat h3 { margin: 0 0 8px; }
 .chat__messages { list-style: none; margin: 0 0 8px; padding: 8px; height: 260px; overflow-y: auto; border: 1px solid #d9e0ea; border-radius: 10px; }
