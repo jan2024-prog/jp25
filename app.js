@@ -155,12 +155,32 @@ function initNavigation() {
   appliquerRoute();
 }
 
-/** Lien de partage WhatsApp avec l'adresse actuelle du site. */
+/** Partage : sur téléphone la photo part avec le message, sinon simple lien WhatsApp. */
 function initPartage() {
   const adresse = location.origin + location.pathname;
   const message = `Janvier Mutenyo célèbre son jubilé d’argent (25ᵉ anniversaire) et lance officiellement sa carrière `
     + `dans le développement Web et Mobile. Découvrez l'invitation JP25 et laissez un message. Bonne fête et bonne année 2027 ! ${adresse}`;
-  $('#btn-whatsapp').href = `https://wa.me/?text=${encodeURIComponent(message)}`;
+  const lien = $('#btn-whatsapp');
+  lien.href = `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+  // La photo est chargée à l'avance : au clic, le partage doit démarrer tout de suite.
+  let photo = null;
+  if (navigator.canShare && window.matchMedia('(pointer: coarse)').matches) {
+    fetch('images/partage.jpg')
+      .then((reponse) => (reponse.ok ? reponse.blob() : null))
+      .then((blob) => {
+        if (blob) photo = new File([blob], 'jp25.jpg', { type: 'image/jpeg' });
+      })
+      .catch((erreur) => console.error(erreur));
+  }
+
+  lien.addEventListener('click', (e) => {
+    if (!photo || !navigator.canShare({ files: [photo] })) return; // on suit le lien
+    e.preventDefault();
+    navigator.share({ files: [photo], text: message }).catch((erreur) => {
+      if (erreur.name !== 'AbortError') location.href = lien.href; // AbortError : partage annulé
+    });
+  });
 }
 
 /** Quelques confettis à l'ouverture, puis on les retire. */
