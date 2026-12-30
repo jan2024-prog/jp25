@@ -158,7 +158,7 @@ function initNavigation() {
 /** Lien de partage WhatsApp avec l'adresse actuelle du site. */
 function initPartage() {
   const adresse = location.origin + location.pathname;
-  const message = `Janvier Mutenyo célèbre son jubilé d’argent (25 ans) et lance officiellement sa carrière `
+  const message = `Janvier Mutenyo célèbre son jubilé d’argent (25ᵉ anniversaire) et lance officiellement sa carrière `
     + `dans le développement Web et Mobile. Découvrez l'invitation JP25 et laissez un message. Bonne fête et bonne année 2027 ! ${adresse}`;
   $('#btn-whatsapp').href = `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
